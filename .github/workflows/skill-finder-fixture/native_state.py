@@ -194,7 +194,11 @@ def check_containment(tmp, gpu_probe, private_dir, session, stage_log):
         target = session.Session("redirect", root=root)
         rejected(target.next_turn)
         rejected(lambda: target.record_suggested(["inside-skill"]))
-        require(target.suggested() == [], "session consumed suggestions through a junction")
+        try:
+            external_suggestions = target.suggested()
+        except OSError:
+            external_suggestions = None
+        require(not external_suggestions, "session consumed suggestions through a junction")
         require(gpu_probe.read_session("redirect", root=root) is None, "GPU probe consumed an outside file")
         gpu_probe.probe_session("redirect", root=root)
         session.sweep(root, keep="redirect", log_on=False)
@@ -300,6 +304,19 @@ def check_rotation(tmp, plugin, stage_log):
 
     # Start every process at the same full live log. Only the lock owner may rotate it.
     generations.append(fill_valid_log(log, limit))
+    if os.name == "nt":
+        def archives():
+            return {item.name: hashlib.sha256(item.read_bytes()).digest()
+                    for item in data.glob(stage_log.LOG_NAME + "*") if item.is_file()}
+
+        original = archives()
+        # A normal Windows CRT reader shares reads/writes and withholds FILE_SHARE_DELETE.
+        with log.open("rb") as reader:
+            require(reader.seek(0, os.SEEK_END) == limit, "normal reader did not hold the full live log")
+            require(not stage_log.log("session_started", "ok", "busy-live-log", data_dir=data, prompt=prompt),
+                    "stage writer unexpectedly rotated a file held without delete sharing")
+            require(archives() == original, "failed live-log rename altered previously retained backup generations")
+        passed("ordinary reader withholding delete sharing preserved the full live log and every older generation")
     barrier = threading.Barrier(6, timeout=25)
 
     def append(n):
