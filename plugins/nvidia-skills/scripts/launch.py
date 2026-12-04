@@ -3,6 +3,7 @@
 """Fail-open launcher for every Skill Finder hook.
 
 Usage: python3 launch.py [--host <id> --schema 1] <entry>, with the hook event JSON on stdin.
+The Claude bootstrap uses ``claude_event`` to select the entry from Claude's ``hook_event_name``.
 
 With ``--host``, the launcher hands the event to that host's adapter (scripts/lib/compass/adapters/<host>.py, found
 by file name in the adapters registry, never by importing a name built from argv): the adapter turns it into a
@@ -73,11 +74,12 @@ def run(argv, stdin):
     if not isinstance(event, dict):
         return {}
     if host == "claude-code" and entry == "claude_event":
-        entry = CLAUDE_ENTRIES.get(event.get("hook_event_name"))
-    if str(LIB) not in sys.path:
-        sys.path.insert(0, str(LIB))
+        name = event.get("hook_event_name")
+        entry = CLAUDE_ENTRIES.get(name) if isinstance(name, str) else None
     if entry not in ENTRY_EVENTS:
         return {}
+    if str(LIB) not in sys.path:
+        sys.path.insert(0, str(LIB))
     with contextlib.redirect_stdout(sys.stderr):
         module = importlib.import_module("compass.entry_" + entry)
         adapters = importlib.import_module("compass.adapters")

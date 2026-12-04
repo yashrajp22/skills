@@ -94,6 +94,16 @@ try {
         & $controller -B $stateTest $plugin
         if ($LASTEXITCODE -ne 0) { $failures += 'Windows private state assertions' }
     }
+    $edges = Join-Path $scriptDir 'native_launcher_edges.py'
+    if (Test-Path $edges) {
+        & $controller -B $edges $plugin
+        if ($LASTEXITCODE -ne 0) { $failures += 'launcher edge cases' }
+    }
+    $upstreamTest = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\tests\test_skill_finder_windows_hooks.py'
+    if (Test-Path $upstreamTest) {
+        & $controller -B $upstreamTest -v
+        if ($LASTEXITCODE -ne 0) { $failures += 'packaged Windows regression' }
+    }
     if ($failures.Count) { throw ("Failed: " + ($failures -join ', ')) }
 } finally {
     $env:PATH = $originalPath

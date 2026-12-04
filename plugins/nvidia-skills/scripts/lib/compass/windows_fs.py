@@ -133,7 +133,9 @@ def _open(path, access, share, creation, *, folder, private):
     handle = _create_file(str(path), access | _READ_ATTRIBUTES | (_READ_CONTROL if private else 0),
                           share, ct.byref(sa) if sa is not None else None, creation, flags, None)
     if handle == _INVALID_HANDLE:
-        raise ct.WinError(ct.get_last_error())
+        error = ct.WinError(ct.get_last_error())
+        error.filename = str(path)
+        raise error
     try:
         info = (wt.DWORD * 2)()  # FILE_ATTRIBUTE_TAG_INFO
         _check(_file_info(handle, 9, info, ct.sizeof(info)))
@@ -160,9 +162,21 @@ def _check_name(name):
         raise OSError(errno.EINVAL, "refusing an ambiguous Windows state path", name)
 
 
+def _pin_directory(path, *, leaf):
+    # MoveFileEx needs write sharing on its destination directory. On a private directory only trusted
+    # principals can change the reparse tag; deny delete sharing to pin its name. A shared ancestor
+    # also needs write sharing denied so another account cannot turn it into a junction during the walk.
+    try:
+        return _open(path, 0x20, _SHARE_READ | _SHARE_WRITE, _OPEN_EXISTING, folder=True, private=True)
+    except PermissionError:
+        if leaf:
+            raise
+        return _open(path, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=False)
+
+
 @contextmanager
 def directory(path, *, create=False):
-    """Keep every ancestor open without write/delete sharing until the caller finishes using the path."""
+    """Pin the checked directory chain until the caller finishes using the path."""
     path = Path(os.path.abspath(path))
     if path.drive.startswith(("\\\\?\\", "\\\\.\\")) or not path.name:
         raise OSError("refusing a device path or drive root as plugin state")
@@ -174,7 +188,7 @@ def directory(path, *, create=False):
                 current /= part
             leaf = current == path
             try:
-                handle = _open(current, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=leaf)
+                handle = _pin_directory(current, leaf=leaf)
             except FileNotFoundError:
                 if not create:
                     raise
@@ -182,7 +196,7 @@ def directory(path, *, create=False):
                 sa = _attributes() if leaf else None
                 if not _mkdir(str(current), ct.byref(sa) if sa is not None else None) and ct.get_last_error() != 183:
                     raise ct.WinError(ct.get_last_error())
-                handle = _open(current, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=leaf)
+                handle = _pin_directory(current, leaf=leaf)
             held.callback(_close, handle)
         yield path
 

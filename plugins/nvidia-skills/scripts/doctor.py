@@ -177,7 +177,7 @@ def _former(plugin_id):
 
 
 def check_hooks_file(report, host, root, fix=None):
-    """The plugin copy at ``root`` carries the host's hooks file, with every event calling ``scripts/launch.py``.
+    """The plugin copy at ``root`` carries the host's hooks file, with every event calling the host launcher.
 
     ``fix`` replaces the host's install command as the suggested fix."""
     fix = fix or INSTALL[host]
@@ -187,10 +187,12 @@ def check_hooks_file(report, host, root, fix=None):
     if not isinstance(hooks, dict):
         report.add(host, "hooks registered", FAIL, "%s is missing or unreadable in %s" % (rel, root), fix)
         return
-    text = json.dumps(hooks)
-    missing = [e for e in events if e not in hooks]
-    if missing or "scripts/launch.py" not in text:
-        report.add(host, "hooks registered", FAIL, "%s lacks %s" % (rel, ", ".join(missing) or "scripts/launch.py"),
+    launchers = ("scripts/launch.py",)
+    if host == "claude-code":
+        launchers = ("scripts/claude-hook.cmd",) if os.name == "nt" else ("scripts/claude-hook.cmd", *launchers)
+    missing = [e for e in events if not any(path in json.dumps(hooks.get(e)) for path in launchers)]
+    if missing:
+        report.add(host, "hooks registered", FAIL, "%s lacks a working launcher for %s" % (rel, ", ".join(missing)),
                    fix)
         return
     report.add(host, "hooks registered", OK, "%d hooks in %s (%s)" % (len(events), rel, ", ".join(events)))

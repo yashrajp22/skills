@@ -48,7 +48,8 @@ def output(data):
 
 
 def run(argv, env, project, data=None, timeout=30):
-    return subprocess.run(argv, input=data, env=env, cwd=project, stdout=subprocess.PIPE,
+    return subprocess.run(argv, input=data, stdin=subprocess.DEVNULL if data is None else None,
+                          env=env, cwd=project, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, timeout=timeout)
 
 
@@ -104,15 +105,13 @@ def invoke(manifest, event, env, shell, payload, timeout=None, expect_missing_py
 
 
 def assert_command_visibility(shell, env, positive):
-    names = ",".join("'" + name + "'" for name in (*BLOCKED, "py", "node", "pwsh", "whoami", "icacls"))
-    expr = ("$ProgressPreference='SilentlyContinue'; $found=@{}; foreach ($name in @(" + names + ")) {"
-            "$app = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | "
-            "Select-Object -First 1; if ($app) {$found[$name]=$app.Source}}; "
-            "$found['version']=$PSVersionTable.PSVersion.ToString(); "
-            "$found | ConvertTo-Json -Compress")
-    proc = run(ps_argv(shell, expr), env, env["CLAUDE_PROJECT_DIR"])
+    paths = [Path(component) for component in env["PATH"].split(os.pathsep)]
+    names = (*BLOCKED, "py", "node", "pwsh", "whoami", "icacls")
+    found = {name: str(entry) for name in names for folder in reversed(paths)
+             for ext in (".bat", ".cmd", ".exe") if (entry := folder / (name + ext)).is_file()}
+    proc = run(ps_argv(shell, "$PSVersionTable.PSVersion.ToString()"), env, env["CLAUDE_PROJECT_DIR"])
     check(proc.returncode == 0 and not output(proc.stderr), f"PATH audit failed: {output(proc.stderr)[:450]}")
-    found = json.loads(output(proc.stdout))
+    found["version"] = output(proc.stdout)
     check(not set(BLOCKED).intersection(found), f"forbidden commands visible: {found}")
     check(("py" in found) == positive, f"unexpected py launcher visibility: {found}")
     check(("pwsh" in found) == (shell.stem.lower() == "pwsh"),

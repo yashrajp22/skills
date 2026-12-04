@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,8 +12,8 @@ from threading import Thread
 
 
 def run(plugin, cli):
-    with tempfile.TemporaryDirectory(prefix="Skill Finder Claude ") as temp:
-        root = Path(temp)
+    with tempfile.TemporaryDirectory(prefix="Skill Finder Claude ", dir=os.environ.get("RUNNER_TEMP")) as temp:
+        root = Path(temp).resolve()
         for sub in ("home", "config", "workspace"):
             (root / sub).mkdir()
         target = root / "workspace" / "hook-probe.txt"
@@ -90,7 +91,8 @@ def run(plugin, cli):
             debug = root / "session.log"
             actual = subprocess.run(args + ["--debug-file", str(debug), "--model", "claude-sonnet-4-5",
                                             "-p", "--output-format", "json", "--tools", "Write",
-                                            "--allowedTools", "Write", "--max-turns", "3",
+                                            "--allowedTools", "Write", "--permission-mode", "acceptEdits",
+                                            "--add-dir", str(target.parent), "--max-turns", "3",
                                             "--no-session-persistence",
                                             "Accelerate a pandas groupby and join on my NVIDIA GPU using cuDF, then write the result."],
                                     cwd=root / "workspace", env=env, text=True, capture_output=True, timeout=95)
@@ -98,6 +100,11 @@ def run(plugin, cli):
             print("Claude print exit", actual.returncode, "provider requests", len(message_bodies))
             if actual.returncode or not target.is_file():
                 print((actual.stderr + actual.stdout)[-1000:])
+                for batch in message_bodies:
+                    for msg in batch:
+                        content = msg.get("content")
+                        if isinstance(content, list):
+                            print("Tool results:", [str(x.get("content"))[:400] for x in content if isinstance(x, dict) and x.get("type") == "tool_result"])
                 print("\n".join(line[:230] for line in log.splitlines()
                                 if any(needle in line.lower() for needle in ("hook", "plugin", "error"))) [-3600:])
                 raise AssertionError("The real Claude Write did not finish")
@@ -105,6 +112,30 @@ def run(plugin, cli):
             assert any("accelerated-computing-cudf" in json.dumps(m) for m in message_bodies), "No cuDF hook recommendation reached the provider"
             assert "PreToolUse:Write" in log or ('PreToolUse' in log and '"tool_name":"Write"' in log), "No PreToolUse:Write trace"
             print("Claude passed the cuDF hook recommendation to the local provider and executed Write after PreToolUse.")
+            if os.name == "nt":
+                failing = root / "single failing hook"
+                shutil.copytree(plugin, failing)
+                hooks = failing / "hooks" / "hooks.json"
+                config = json.loads(hooks.read_bytes())
+                guard = config["hooks"]["PreToolUse"][0]["hooks"][0]
+                assert guard["onFailure"] == "continue"
+                guard["command"] = "exit 7"
+                guard.pop("args", None)
+                hooks.write_text(json.dumps(config), encoding="utf-8")
+                target.unlink()
+                broken = root / "failed-guard.log"
+                response = subprocess.run([cli, "--plugin-dir", str(failing), "--setting-sources", "",
+                                           "--model", "claude-sonnet-4-5", "--debug-file", str(broken),
+                                           "-p", "--output-format", "json", "--tools", "Write",
+                                           "--allowedTools", "Write", "--permission-mode", "acceptEdits",
+                                           "--add-dir", str(target.parent), "--max-turns", "3",
+                                           "--no-session-persistence", "Write the test file."],
+                                          cwd=root / "workspace", env=env, text=True,
+                                          capture_output=True, timeout=95)
+                assert response.returncode == 0 and target.is_file(), "Claude blocked Write when guard exited 7"
+                trace = broken.read_text(errors="replace")
+                assert any("PreToolUse:Write" in line and "exit 7" in line for line in trace.splitlines())
+                print("With an injected PreToolUse exit 7 and onFailure=continue, the real Claude Write still completed.")
         finally:
             server.shutdown()
             server.server_close()
