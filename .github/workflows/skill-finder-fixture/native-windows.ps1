@@ -62,25 +62,37 @@ try {
     Copy-Item -Recurse -Path (Join-Path $env:GITHUB_WORKSPACE 'plugins\nvidia-skills') -Destination $plugin
     Set-Location $fixture
     $scriptDir = Join-Path $env:GITHUB_WORKSPACE '.github\workflows\skill-finder-fixture'
+    if (Test-Path (Join-Path $plugin 'scripts\lib\compass\windows_fs.py')) {
+        & $controller -B (Join-Path $plugin 'scripts\selftest.py')
+        if ($LASTEXITCODE -ne 0) { throw 'Windows Python routing self-test failed' }
+    }
     $nativeTest = Join-Path $scriptDir 'native_hooks.py'
-    if (Test-Path $nativeTest) {
-        & $controller -B $nativeTest $plugin
+    $manifest = Get-Content -Raw (Join-Path $plugin 'hooks\hooks.json') | ConvertFrom-Json
+    $patched = $manifest.hooks.PreToolUse[0].hooks[0].onFailure -eq 'continue'
+    if ((Test-Path $nativeTest) -and $patched) {
+        & $controller -B $nativeTest $plugin --stage-log
         if ($LASTEXITCODE -ne 0) { throw 'Manifest hook assertions failed' }
     } else {
         $env:CLAUDE_PLUGIN_ROOT = $plugin
-        $registered = (Get-Content -Raw (Join-Path $plugin 'hooks\hooks.json') | ConvertFrom-Json).hooks.PreToolUse[0].hooks[0].command
+        $registered = $manifest.hooks.PreToolUse[0].hooks[0].command
         $line = $registered.Replace('${CLAUDE_PLUGIN_ROOT}', '${env:CLAUDE_PLUGIN_ROOT}')
         $report = & powershell.exe -NoProfile -NonInteractive -Command $line 2>&1 | Out-String
         if ($LASTEXITCODE -eq 0 -or $report -notmatch 'python3') { throw "Unexpected unpatched hook result: $report" }
         Write-Host 'Reproduced the released PreToolUse failure with only py -3 available.'
     }
     $hostTest = Join-Path $scriptDir 'claude_host.py'
-    if (Test-Path $hostTest) {
+    if ((Test-Path $hostTest) -and $patched) {
         & $controller -B $hostTest $plugin $claude
         if ($LASTEXITCODE -ne 0) { throw 'Claude host assertions failed' }
+    }
+    $stateTest = Join-Path $scriptDir 'native_state.py'
+    if (Test-Path $stateTest) {
+        & $controller -B $stateTest $plugin
+        if ($LASTEXITCODE -ne 0) { throw 'Windows private state assertions failed' }
     }
 } finally {
     $env:PATH = $originalPath
     Set-Location $originalDir
     foreach ($file in $moved) { Rename-Item -LiteralPath ($file + '.fixture-disabled') -NewName (Split-Path -Leaf $file) }
 }
+exit 0

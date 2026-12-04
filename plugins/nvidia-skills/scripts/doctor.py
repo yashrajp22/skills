@@ -9,11 +9,11 @@ Usage:
 
 For Claude Code, Codex, Cursor and Hermes Agent, when the host's home folder exists, it reports:
 - whether the plugin is installed, from which marketplace, at which version, and whether it is enabled;
-- whether the plugin data folder exists with mode 0700;
+- whether the plugin data folder exists with private permissions;
 - whether the host's hooks file for the plugin is in place, and on Codex how many of the plugin's hooks are trusted;
 - a dry run of the prompt hook in a temporary HOME (``selftest.turn``): a pandas GPU prompt must get a note and a
   haiku prompt must not.
-It also checks the Python version and that ``fcntl`` is available (native Windows lacks it, so the hooks stay silent).
+It also checks the Python version and the platform's file-locking backend.
 Every problem comes with the one command that fixes it.
 
 It is read-only by default, and the plugin's own code makes no network request.
@@ -212,6 +212,14 @@ def check_data_dir(report, host, path, created_by="the first session"):
     if not os.path.lexists(path):
         report.add(host, "data folder", INFO, "%s does not exist yet; %s creates it" % (path, created_by))
         return
+    if os.name == "nt":
+        from compass import windows_fs
+        try:
+            with windows_fs.directory(path):
+                report.add(host, "data folder", OK, "%s (private Windows ACL)" % path)
+        except OSError as error:
+            report.add(host, "data folder", FAIL, "%s is inaccessible or lacks a private ACL: %s" % (path, error))
+        return
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
         report.add(host, "data folder", FAIL, "%s is not a plain folder, so the hooks refuse it" % path,
@@ -232,23 +240,23 @@ def _q(path):
 def check_python(report, host, version=None, has_fcntl=None, platform=None):
     version = version or sys.version_info[:3]
     platform = platform or sys.platform
-    if has_fcntl is None:
-        try:
-            import fcntl  # noqa: F401
-            has_fcntl = True
-        except ImportError:
-            has_fcntl = False
+    backend = "LockFileEx" if platform == "win32" else "fcntl"
     shown = ".".join(str(v) for v in version)
     if tuple(version[:2]) < MIN_PYTHON:
-        report.add(host, "python", FAIL, "python3 is %s; the hooks need 3.9 or later" % shown,
+        report.add(host, "python", FAIL, "Python is %s; the hooks need 3.9 or later" % shown,
                    "install Python 3.9 or later and put it first on PATH")
-    elif not has_fcntl:
-        hint = "native Windows: the hooks print {} and stay silent; use WSL 2" if platform.startswith("win") \
-            else "this Python has no fcntl module, so the hooks print {} and stay silent"
-        report.add(host, "python", FAIL, "python3 %s without fcntl (%s)" % (shown, hint),
-                   "wsl --install  # then install the plugin inside WSL 2" if platform.startswith("win") else None)
+        return
+    try:
+        if platform == "win32":
+            from compass import windows_fs  # noqa: F401 - loads the Win32 functions used by the hooks
+        elif has_fcntl is False:
+            raise ImportError
+        elif has_fcntl is None:
+            import fcntl  # noqa: F401
+    except (AttributeError, ImportError, OSError):
+        report.add(host, "python", FAIL, "Python %s could not load %s" % (shown, backend))
     else:
-        report.add(host, "python", OK, "python3 %s with fcntl (%s)" % (shown, sys.executable))
+        report.add(host, "python", OK, "Python %s with %s (%s)" % (shown, backend, sys.executable))
 
 
 def check_routing(report, host):

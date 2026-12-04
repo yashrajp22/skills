@@ -23,7 +23,7 @@ For install, hook trust and first use on each host, see [Install and use](instal
 ```
 
 - **The host calls a hook.**
-  Each host's hooks file runs `python3 -B scripts/launch.py --host <id> --schema 1 <entry>` with the hook's JSON payload on stdin.
+  Each host passes the hook's JSON payload on stdin to `scripts/launch.py --host <id> --schema 1 <entry>` using Python 3.
   Hermes calls the same launcher from `hermes/__init__.py`.
 - **The adapter translates.**
   `launch.py` hands the payload to that host's adapter in `scripts/lib/compass/adapters/`, which turns it into one host-neutral event and later renders the core's answer in the host's own JSON ([adapter contract](../scripts/lib/compass/adapters/README.md)).
@@ -81,7 +81,7 @@ A Cursor turn with no tool call shows no note, and Cursor CLI builds that do not
 
 ## Hooks
 
-Every hooks command has the form `python3 -B "<plugin root>/scripts/launch.py" --host <id> --schema 1 <entry>`.
+Each hook starts Python with `-B "<plugin root>/scripts/launch.py" --host <id> --schema 1 <entry>`. On Windows, Claude Code can start Python through the Windows `py -3` launcher.
 
 | Claude Code and Codex event | Cursor event | Hermes hook | Entry | What it does | Timeout |
 |---|---|---|---|---|---|
@@ -144,7 +144,7 @@ When set in the Python hook's environment, `COMPASS_DATA_DIR` takes precedence o
   Full pick records (`pick.json`, `picks.jsonl`) exist only while the stage log is on; while it is off, session start deletes them from every remaining session folder.
 - `sessions/<session id>/state.json` holds small per-session counters and flags: the next turn number, which libraries the guard already advised on or refused and how often, Cursor turns already handled, a Cursor note or guard advice waiting for its tool result (removed once delivered), and a count of prompts that ran over the time budget.
   It holds no prompt text.
-- `sessions/<session id>/.session.lock` is an empty file the hooks lock with `fcntl` while they update that session's files, so two hooks of one session never write at the same time.
+- The hooks hold a file lock on `sessions/<session id>/.session.lock` while updating that session's files. Concurrent hooks in one session take turns writing.
 - `sessions/<session id>/gpu-probe.json` holds the result of the one `nvidia-smi` run at session start.
   The probe runs at every new session start even when the GPU guard is off; it runs locally and makes no network request.
 - No keyword index is kept here: the gate reads the prebuilt `scripts/data/gate-index.json.gz` from the plugin folder.
@@ -172,8 +172,7 @@ When set in the Python hook's environment, `COMPASS_DATA_DIR` takes precedence o
 
 ## Requirements
 
-- `python3` 3.9 or later on the `PATH` that Claude Code, Codex or Cursor gives its hooks.
+- Python 3.9 or later on the path the host gives its hooks. Native Windows users can use Claude Code with the Windows `py -3` launcher.
 - Hermes runs the plugin with the Python Hermes itself runs on (`sys.executable` in `hermes/__init__.py`), so the `PATH` Python does not matter there; Hermes 0.19.0 needs Python 3.11 to 3.13.
-- Run the hooks on macOS or Linux, where the POSIX file locks they use are available.
-  For the tested host and operating-system combinations, see [Tested hosts](../README.md#tested-hosts).
+- For host and operating-system combinations, see [Tested hosts](../README.md#tested-hosts).
 - No package installs and no network access: the plugin imports only the Python standard library and its own `scripts/lib/`.

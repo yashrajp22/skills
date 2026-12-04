@@ -143,7 +143,9 @@ def data_dir(agent=None):
     A folder the rule refuses (a link, another user's folder) is still returned: the stage log refuses to write
     there on its own, and the session files keep working as before."""
     path = _data_path(agent=agent)
-    _private.ensure_private_dir(path)
+    ok, reason = _private.ensure_private_dir(path)
+    if os.name == "nt" and not ok:
+        raise _private.PrivateDirRefused(path, reason)
     return path
 
 
@@ -212,8 +214,7 @@ def _read_config_file(root):
     """Read ``<root>/config.json`` as a dict without following symlinks or creating directories."""
     try:
         path = Path(root) / CONFIG_FILE
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-        fd = os.open(path, flags)
+        fd = _private.open_file(path, os.O_RDONLY)
     except OSError:
         return {}
     try:

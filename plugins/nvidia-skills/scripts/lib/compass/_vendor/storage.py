@@ -6,10 +6,14 @@ import json
 import os
 import tempfile
 import stat
-import fcntl
 import secrets
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
+
+if os.name == "nt":
+    from .. import windows_fs
+else:
+    import fcntl
 
 
 def digest(content):
@@ -20,24 +24,33 @@ def digest(content):
 
 def atomic_json(path, value):
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=".write-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w") as stream:
-            json.dump(value, stream, indent=2, ensure_ascii=True, allow_nan=False)
-            stream.write("\n")
-        os.chmod(name, 0o600)
-        os.replace(name, path)
-    except BaseException:
-        # The plugin has no end-of-run cleanup, so a failed write removes its own temp file (TAVA SNT-585).
+    # Windows readers share DELETE so a concurrent read sees one full version during replacement.
+    with windows_fs.directory(path.parent, create=True) if os.name == "nt" else nullcontext():
+        if os.name == "nt":
+            fd, name = windows_fs.temporary(path.parent, ".write-")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, name = tempfile.mkstemp(prefix=".write-", dir=path.parent)
         try:
-            os.unlink(name)
-        except OSError:
-            pass
-        raise
+            with os.fdopen(fd, "w") as stream:
+                json.dump(value, stream, indent=2, ensure_ascii=True, allow_nan=False)
+                stream.write("\n")
+            if os.name != "nt":
+                os.chmod(name, 0o600)
+            os.replace(name, path)
+        except BaseException:
+            # The plugin has no end-of-run cleanup, so a failed write removes its own temp file (TAVA SNT-585).
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+            raise
 
 
 def read_json(path):
+    if os.name == "nt":
+        with os.fdopen(windows_fs.open_file(path, os.O_RDONLY), "rb") as stream:
+            return json.load(stream)
     return json.loads(Path(path).read_text())
 
 
@@ -99,6 +112,10 @@ def inventory(handle, prefix=""):
 
 @contextmanager
 def state_lock(state, name):
+    if os.name == "nt":
+        with windows_fs.locked(state, name):
+            yield
+        return
     root = Path(state).resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)  # local change: state folders sit under the private data folder
     handle = open_directory(root)
