@@ -205,19 +205,18 @@ def sweep(root, *, keep=None, now=None, max_age_s=SESSION_MAX_AGE_S, log_on=None
             for entry in folders:
                 folder = Path(entry.path)
                 try:
-                    if os.name == "nt":
-                        # is_dir(follow_symlinks=False) can still report junctions as directories.
-                        with private_dir.windows.directory(folder):
-                            pass
-                    if entry.name != kept and now - _newest_mtime(folder) > max_age_s:
-                        shutil.rmtree(folder)
+                    # A Windows junction can satisfy is_dir(follow_symlinks=False); pin the plain folder during cleanup.
+                    with private_dir.windows.directory(folder) if os.name == "nt" else nullcontext():
+                        expired = entry.name != kept and now - _newest_mtime(folder) > max_age_s
+                        if not expired:
+                            cleaned = _drop_prompt_claims(folder / "state.json")
+                            if not log_on and _drop_pick_records(folder):
+                                cleaned = True
+                            if cleaned:
+                                out["cleaned"] += 1
+                    if expired:
+                        shutil.rmtree(folder)  # Windows requires releasing the child's handle before removing it.
                         out["removed"] += 1
-                        continue
-                    cleaned = _drop_prompt_claims(folder / "state.json")
-                    if not log_on and _drop_pick_records(folder):
-                        cleaned = True
-                    if cleaned:
-                        out["cleaned"] += 1
                 except OSError:
                     continue
     except Exception:  # noqa: BLE001 - housekeeping never fails a hook
@@ -440,8 +439,11 @@ class Session:
 
     def picks(self):
         try:
-            with os.fdopen(private_dir.open_file(self.picks_path, os.O_RDONLY), encoding="utf-8") as stream:
-                lines = stream.read().splitlines()
+            if os.name == "nt":
+                with os.fdopen(private_dir.open_file(self.picks_path, os.O_RDONLY), encoding="utf-8") as stream:
+                    lines = stream.read().splitlines()
+            else:
+                lines = self.picks_path.read_text().splitlines()
         except OSError:
             return []
         out = []

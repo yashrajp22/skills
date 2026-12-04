@@ -141,7 +141,7 @@ def data_dir(agent=None):
     the group or others have any access (``private_dir.ensure_private_dir``, the stage log's rule too).
 
     A folder the rule refuses (a link, another user's folder) is still returned: the stage log refuses to write
-    there on its own, and the session files keep working as before."""
+    there on its own, and the session files keep working as before. Windows refuses an unsafe ACL or reparse point."""
     path = _data_path(agent=agent)
     ok, reason = _private.ensure_private_dir(path)
     if os.name == "nt" and not ok:

@@ -96,7 +96,8 @@ class Report:
 
 # ------------------------------------------------------------------ small readers
 def _home(env):
-    return Path(env.get("HOME") or str(Path.home())).expanduser()
+    home = env.get("USERPROFILE") if os.name == "nt" else env.get("HOME")
+    return Path(home or str(Path.home())).expanduser()
 
 
 def _dir_from_env(env, name, default):
@@ -207,17 +208,17 @@ def check_bytecode(report, host, root):
 
 
 def check_data_dir(report, host, path, created_by="the first session"):
-    """The plugin data folder exists, is a real folder (not a link) and has mode 0700."""
+    """Check the data folder's type and private permissions without creating or changing it."""
     path = Path(path)
     if not os.path.lexists(path):
         report.add(host, "data folder", INFO, "%s does not exist yet; %s creates it" % (path, created_by))
         return
     if os.name == "nt":
-        from compass import windows_fs
         try:
+            from compass import windows_fs
             with windows_fs.directory(path):
                 report.add(host, "data folder", OK, "%s (private Windows ACL)" % path)
-        except OSError as error:
+        except (AttributeError, ImportError, OSError) as error:
             report.add(host, "data folder", FAIL, "%s is inaccessible or lacks a private ACL: %s" % (path, error))
         return
     st = os.lstat(path)

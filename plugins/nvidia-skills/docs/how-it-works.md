@@ -151,9 +151,10 @@ When set in the Python hook's environment, `COMPASS_DATA_DIR` takes precedence o
   An `index-<catalog digest>.json` left by an earlier version holds only catalog text and is not read; you can delete it.
 - `config.json` holds options saved through `compass_ctl.py`.
 - `stage-log.jsonl` exists only when you turn the log on.
-  Each record holds the decision, the candidate skills and their scores, and the prompt only as a keyed HMAC digest; the key is `digest.key` (mode 0600), and the prompt text is never written.
+  Each record holds the decision, the candidate skills and their scores, and a keyed HMAC digest of the prompt. The key is stored in `digest.key`.
   `python3 scripts/compass_ctl.py last` prints the most recent decision.
-  The data folder is kept at mode 0700.
+  On Windows the plugin creates state with access limited to the owner, SYSTEM, and local Administrators. It refuses reparse points and existing state with broader access.
+  On macOS and Linux the key is created with mode 0600 and the data folder is kept at mode 0700.
   It is created 0700, and a folder you own is tightened to 0700 on every hook run whenever the group or others have any access to it (for example 0775 under the umask 002 default on Ubuntu).
   A folder that another user owns is refused if the group or others can write to it.
   The folders below it, `sessions/` and each `sessions/<session id>/`, follow the same rule one level at a time, and a linked `sessions/` is refused.

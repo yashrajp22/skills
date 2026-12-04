@@ -62,16 +62,20 @@ try {
     Copy-Item -Recurse -Path (Join-Path $env:GITHUB_WORKSPACE 'plugins\nvidia-skills') -Destination $plugin
     Set-Location $fixture
     $scriptDir = Join-Path $env:GITHUB_WORKSPACE '.github\workflows\skill-finder-fixture'
+    $failures = @()
+    $env:TEST_PLUGIN_DIR = $plugin
     if (Test-Path (Join-Path $plugin 'scripts\lib\compass\windows_fs.py')) {
+        & $controller -B -c "import os,sys,tempfile; from pathlib import Path; sys.path.insert(0,str(Path(os.environ['TEST_PLUGIN_DIR'])/'scripts/lib')); from compass import windows_fs as w, session; p=Path(tempfile.mkdtemp())/'fresh'; c=w.directory(p,create=True); print(c.__enter__()); c.__exit__(None,None,None); print(session.Session('smoke',root=p).next_turn()); print((p/'sessions'/'smoke'/'state.json').read_text())"
+        if ($LASTEXITCODE -ne 0) { $failures += 'private state preflight' }
         & $controller -B (Join-Path $plugin 'scripts\selftest.py')
-        if ($LASTEXITCODE -ne 0) { throw 'Windows Python routing self-test failed' }
+        if ($LASTEXITCODE -ne 0) { $failures += 'Python routing self-test' }
     }
     $nativeTest = Join-Path $scriptDir 'native_hooks.py'
     $manifest = Get-Content -Raw (Join-Path $plugin 'hooks\hooks.json') | ConvertFrom-Json
     $patched = $manifest.hooks.PreToolUse[0].hooks[0].onFailure -eq 'continue'
     if ((Test-Path $nativeTest) -and $patched) {
         & $controller -B $nativeTest $plugin --stage-log
-        if ($LASTEXITCODE -ne 0) { throw 'Manifest hook assertions failed' }
+        if ($LASTEXITCODE -ne 0) { $failures += 'manifest hook assertions' }
     } else {
         $env:CLAUDE_PLUGIN_ROOT = $plugin
         $registered = $manifest.hooks.PreToolUse[0].hooks[0].command
@@ -83,13 +87,14 @@ try {
     $hostTest = Join-Path $scriptDir 'claude_host.py'
     if ((Test-Path $hostTest) -and $patched) {
         & $controller -B $hostTest $plugin $claude
-        if ($LASTEXITCODE -ne 0) { throw 'Claude host assertions failed' }
+        if ($LASTEXITCODE -ne 0) { $failures += 'Claude host assertions' }
     }
     $stateTest = Join-Path $scriptDir 'native_state.py'
     if (Test-Path $stateTest) {
         & $controller -B $stateTest $plugin
-        if ($LASTEXITCODE -ne 0) { throw 'Windows private state assertions failed' }
+        if ($LASTEXITCODE -ne 0) { $failures += 'Windows private state assertions' }
     }
+    if ($failures.Count) { throw ("Failed: " + ($failures -join ', ')) }
 } finally {
     $env:PATH = $originalPath
     Set-Location $originalDir

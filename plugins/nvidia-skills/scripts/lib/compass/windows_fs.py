@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Handle-based file access for the hook's private Windows state (Python standard library only)."""
 import ctypes as ct
+import errno
 import os
 import secrets
 import stat
@@ -110,6 +111,7 @@ def _check_private(handle):
         trusted = _trusted_owners()
         if not acl or not owner or _sid(owner) not in trusted:
             raise PermissionError("state has no private ACL or has an untrusted owner")
+        allowed = trusted | {"S-1-3-0", "S-1-3-4"}  # CREATOR OWNER, OWNER RIGHTS
         # The ACL header's WORD AceCount is at byte 4; a basic ACCESS_ALLOWED_ACE's SID starts at byte 8.
         count = wt.WORD.from_address(acl.value + 4).value
         for i in range(count):
@@ -118,7 +120,7 @@ def _check_private(handle):
             kind = ct.c_ubyte.from_address(ace.value).value
             if kind == 1:  # ACCESS_DENIED_ACE never grants access.
                 continue
-            if kind != 0 or _sid(ace.value + 8) not in trusted | {"S-1-3-0", "S-1-3-4"}:  # CREATOR OWNER, OWNER RIGHTS
+            if kind != 0 or _sid(ace.value + 8) not in allowed:
                 raise PermissionError("state ACL grants access outside the owner, SYSTEM and Administrators")
     finally:
         _free(descriptor)
@@ -137,7 +139,7 @@ def _open(path, access, share, creation, *, folder, private):
         _check(_file_info(handle, 9, info, ct.sizeof(info)))
         if (_file_type(handle) != 1 or info[0] & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 or bool(info[0] & stat.FILE_ATTRIBUTE_DIRECTORY) != folder):
-            raise OSError("refusing a reparse point or non-plain state path", str(path))
+            raise OSError(errno.EINVAL, "refusing a reparse point or non-plain state path", str(path))
         if private:
             _check_private(handle)
         return handle
@@ -152,8 +154,14 @@ def reserved(name):
     return Path(name).is_reserved()
 
 
+def _check_name(name):
+    if (not name or Path(name).name != name or ":" in name or name.endswith((" ", "."))
+            or reserved(name)):
+        raise OSError(errno.EINVAL, "refusing an ambiguous Windows state path", name)
+
+
 @contextmanager
-def directory(path, *, create=False, private=True):
+def directory(path, *, create=False):
     """Keep every ancestor open without write/delete sharing until the caller finishes using the path."""
     path = Path(os.path.abspath(path))
     if path.drive.startswith(("\\\\?\\", "\\\\.\\")) or not path.name:
@@ -162,12 +170,11 @@ def directory(path, *, create=False, private=True):
     with ExitStack() as held:
         for part in (None, *path.parts[1:]):
             if part is not None:
-                if ":" in part or part.endswith((" ", ".")) or reserved(part):
-                    raise OSError("refusing an ambiguous Windows state path")
+                _check_name(part)
                 current /= part
             leaf = current == path
             try:
-                handle = _open(current, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=private and leaf)
+                handle = _open(current, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=leaf)
             except FileNotFoundError:
                 if not create:
                     raise
@@ -175,7 +182,7 @@ def directory(path, *, create=False, private=True):
                 sa = _attributes() if leaf else None
                 if not _mkdir(str(current), ct.byref(sa) if sa is not None else None) and ct.get_last_error() != 183:
                     raise ct.WinError(ct.get_last_error())
-                handle = _open(current, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=private and leaf)
+                handle = _open(current, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=leaf)
             held.callback(_close, handle)
         yield path
 
@@ -183,6 +190,7 @@ def directory(path, *, create=False, private=True):
 def open_file(path, flags):
     """Open a regular private file, including checked ancestors and an atomic no-follow leaf open."""
     path = Path(path)
+    _check_name(path.name)
     with directory(path.parent) as root:
         return _file_fd(root / path.name, flags)
 
@@ -212,8 +220,10 @@ def temporary(root, prefix):
 @contextmanager
 def locked(root, name):
     """Block on a byte of a stable sidecar; the lock may extend past EOF on an empty new file."""
+    lock_name = "." + name + ".lock"
+    _check_name(lock_name)
     with directory(root, create=True) as root:
-        fd = _file_fd(root / ("." + name + ".lock"), os.O_RDWR | os.O_CREAT, allow_delete=False)
+        fd = _file_fd(root / lock_name, os.O_RDWR | os.O_CREAT, allow_delete=False)
         try:
             handle = msvcrt.get_osfhandle(fd)
             offset = _Overlapped()
