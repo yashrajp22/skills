@@ -58,7 +58,7 @@ def everyone_grant(path, rights):
 
     set_acl("/grant:r", "*S-1-1-0:" + rights)
     try:
-        powershell("$acl=Get-Acl -LiteralPath $env:ACL_CASE; "
+        powershell("$acl=if ([IO.Directory]::Exists($env:ACL_CASE)) { [IO.Directory]::GetAccessControl($env:ACL_CASE) } else { [IO.File]::GetAccessControl($env:ACL_CASE) }; "
                    "$allow=@($acl.GetAccessRules($true,$false,[System.Security.Principal.SecurityIdentifier]) | "
                    "Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' -and "
                    "$_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow }); "

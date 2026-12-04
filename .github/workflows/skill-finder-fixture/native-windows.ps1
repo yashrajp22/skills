@@ -58,8 +58,10 @@ try {
     & $claude --version
     if ($LASTEXITCODE -ne 0) { throw 'Claude startup failed' }
     Write-Host "Git Bash executables disabled: $($moved.Count). Only py.exe is on PATH for Python."
+    $subject = $env:GITHUB_WORKSPACE
+    if (Test-Path (Join-Path $subject 'subject\.git')) { $subject = Join-Path $subject 'subject' }
     $plugin = Join-Path $fixture 'plugin with spaces'
-    Copy-Item -Recurse -Path (Join-Path $env:GITHUB_WORKSPACE 'plugins\nvidia-skills') -Destination $plugin
+    Copy-Item -Recurse -Path (Join-Path $subject 'plugins\nvidia-skills') -Destination $plugin
     Set-Location $fixture
     $scriptDir = Join-Path $env:GITHUB_WORKSPACE '.github\workflows\skill-finder-fixture'
     $failures = @()
@@ -99,7 +101,12 @@ try {
         & $controller -B $edges $plugin
         if ($LASTEXITCODE -ne 0) { $failures += 'launcher edge cases' }
     }
-    $upstreamTest = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\tests\test_skill_finder_windows_hooks.py'
+    $policyTest = Join-Path $scriptDir 'native_policy.py'
+    if (Test-Path $policyTest) {
+        & $controller -B $policyTest $plugin
+        if ($LASTEXITCODE -ne 0) { $failures += 'restricted PowerShell launch' }
+    }
+    $upstreamTest = Join-Path $subject '.github\scripts\tests\test_skill_finder_windows_hooks.py'
     if (Test-Path $upstreamTest) {
         & $controller -B $upstreamTest -v
         if ($LASTEXITCODE -ne 0) { $failures += 'packaged Windows regression' }

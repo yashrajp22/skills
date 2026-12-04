@@ -13,6 +13,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Read the target commit
+        id: target
+        shell: pwsh
+        run: |
+          $subject = '.github/workflows/skill-finder-fixture/subject.sha'
+          if (Test-Path $subject) {
+            $sha = (Get-Content -Raw $subject).Trim()
+            if ($sha -notmatch '^[0-9a-f]{40}$') { throw 'Expected a full commit SHA' }
+            "sha=$sha" >> $env:GITHUB_OUTPUT
+          }
+      - name: Check out the exact pull request commit
+        if: steps.target.outputs.sha != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          path: subject
+          persist-credentials: false
       - name: Exercise native Windows hooks without Git Bash
         shell: pwsh
         run: ./.github/workflows/skill-finder-fixture/native-windows.ps1

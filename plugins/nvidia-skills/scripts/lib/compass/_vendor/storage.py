@@ -39,7 +39,7 @@ def atomic_json(path, value):
                 os.chmod(name, 0o600)
             os.replace(name, path)
         except BaseException:
-            # The plugin has no end-of-run cleanup, so a failed write removes its own temp file (TAVA SNT-585).
+            # Hooks have no end-of-run cleanup; discard a temporary file left by a failed write.
             try:
                 os.unlink(name)
             except OSError:

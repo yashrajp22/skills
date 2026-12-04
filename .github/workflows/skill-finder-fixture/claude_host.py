@@ -119,7 +119,8 @@ def run(plugin, cli):
                 config = json.loads(hooks.read_bytes())
                 guard = config["hooks"]["PreToolUse"][0]["hooks"][0]
                 assert guard["onFailure"] == "continue"
-                guard["command"] = "exit 7"
+                policy_report = root / "actual-policy.txt"
+                guard["command"] = "[IO.File]::WriteAllText($env:HOOK_TEST_POLICY, [string](Get-ExecutionPolicy)); exit 7"
                 guard.pop("args", None)
                 hooks.write_text(json.dumps(config), encoding="utf-8")
                 target.unlink()
@@ -130,11 +131,13 @@ def run(plugin, cli):
                                            "--allowedTools", "Write", "--permission-mode", "acceptEdits",
                                            "--add-dir", str(target.parent), "--max-turns", "3",
                                            "--no-session-persistence", "Write the test file."],
-                                          cwd=root / "workspace", env=env, text=True,
+                                          cwd=root / "workspace", env=dict(env, HOOK_TEST_POLICY=str(policy_report),
+                                                                          PSExecutionPolicyPreference="Restricted"), text=True,
                                           capture_output=True, timeout=95)
                 assert response.returncode == 0 and target.is_file(), "Claude blocked Write when guard exited 7"
                 trace = broken.read_text(errors="replace")
                 assert any("PreToolUse:Write" in line and "exit 7" in line for line in trace.splitlines())
+                print("Effective hook execution policy in native Claude:", policy_report.read_text(encoding="utf-8-sig"))
                 print("With an injected PreToolUse exit 7 and onFailure=continue, the real Claude Write still completed.")
         finally:
             server.shutdown()
