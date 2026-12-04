@@ -1,0 +1,18 @@
+name: Skill Finder native Windows hooks
+on:
+  push:
+    branches:
+      - yashraj/skill-finder-windows-regression
+permissions:
+  contents: read
+jobs:
+  hooks:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise native Windows hooks without Git Bash
+        shell: pwsh
+        run: ./.github/workflows/skill-finder-fixture/native-windows.ps1
