@@ -510,7 +510,8 @@ def _locked_log(root, incoming):
                 if size and size + incoming > LOG_MAX_BYTES:
                     os.close(fd)
                     fd = None
-                    _rotate(path)
+                    with _private.windows.rotation_files(path, LOG_KEEP):
+                        _rotate(path)
                     fd = _private.open_file(path, flags)
                 yield fd
             finally:

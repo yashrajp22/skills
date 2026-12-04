@@ -47,6 +47,9 @@ _READ_ATTRIBUTES = 0x80
 _OPEN_EXISTING, _OPEN_ALWAYS, _CREATE_NEW = 3, 4, 1
 _SHARE_READ, _SHARE_WRITE, _SHARE_DELETE = 1, 2, 4
 _INVALID_HANDLE = _POINTER(-1).value
+_TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+# FILE_WRITE_DATA or FILE_WRITE_ATTRIBUTES can set a junction. WRITE_DAC/WRITE_OWNER can grant those rights.
+_ANCESTOR_MUTATION = 0x2 | 0x100 | 0x40000 | 0x80000 | 0x40000000 | 0x10000000  # includes GENERIC_WRITE / ALL
 
 
 class _SecurityAttributes(ct.Structure):
@@ -100,8 +103,8 @@ def _trusted_owners():
     return {_sid(_POINTER.from_buffer(token)), "S-1-5-18", "S-1-5-32-544"}  # user, SYSTEM, Administrators
 
 
-def _check_private(handle):
-    """Refuse foreign owners, null DACLs, grants to other principals and unsupported ACE types."""
+def _check_access(handle, ancestor):
+    """Require private state; allow shared ancestors only when other accounts cannot redirect the path."""
     owner, acl, descriptor = _POINTER(), _POINTER(), _POINTER()
     # SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
     err = _security_info(handle, 1, 5, ct.byref(owner), None, ct.byref(acl), None, ct.byref(descriptor))
@@ -109,6 +112,8 @@ def _check_private(handle):
         raise ct.WinError(err)
     try:
         trusted = _trusted_owners()
+        if ancestor:
+            trusted = trusted | {_TRUSTED_INSTALLER}  # Windows owns system directories through this service.
         if not acl or not owner or _sid(owner) not in trusted:
             raise PermissionError("state has no private ACL or has an untrusted owner")
         allowed = trusted | {"S-1-3-0", "S-1-3-4"}  # CREATOR OWNER, OWNER RIGHTS
@@ -120,17 +125,22 @@ def _check_private(handle):
             kind = ct.c_ubyte.from_address(ace.value).value
             if kind == 1:  # ACCESS_DENIED_ACE never grants access.
                 continue
+            if ancestor:
+                flags = ct.c_ubyte.from_address(ace.value + 1).value
+                mask = wt.DWORD.from_address(ace.value + 4).value
+                if flags & 0x08 or (kind == 0 and not mask & _ANCESTOR_MUTATION):
+                    continue  # INHERIT_ONLY or an ordinary grant without rights to redirect this directory.
             if kind != 0 or _sid(ace.value + 8) not in allowed:
-                raise PermissionError("state ACL grants access outside the owner, SYSTEM and Administrators")
+                raise PermissionError("unsafe ancestor ACL" if ancestor else "state ACL grants access to other accounts")
     finally:
         _free(descriptor)
 
 
-def _open(path, access, share, creation, *, folder, private):
+def _open(path, access, share, creation, *, folder, ancestor=False):
     # FILE_FLAG_OPEN_REPARSE_POINT opens the link itself; BACKUP_SEMANTICS is required for directories.
     flags = 0x00200000 | (0x02000000 if folder else 0)
     sa = _attributes() if creation != _OPEN_EXISTING else None
-    handle = _create_file(str(path), access | _READ_ATTRIBUTES | (_READ_CONTROL if private else 0),
+    handle = _create_file(str(path), access | _READ_ATTRIBUTES | _READ_CONTROL,
                           share, ct.byref(sa) if sa is not None else None, creation, flags, None)
     if handle == _INVALID_HANDLE:
         error = ct.WinError(ct.get_last_error())
@@ -142,8 +152,7 @@ def _open(path, access, share, creation, *, folder, private):
         if (_file_type(handle) != 1 or info[0] & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 or bool(info[0] & stat.FILE_ATTRIBUTE_DIRECTORY) != folder):
             raise OSError(errno.EINVAL, "refusing a reparse point or non-plain state path", str(path))
-        if private:
-            _check_private(handle)
+        _check_access(handle, ancestor)
         return handle
     except BaseException:
         _close(handle)
@@ -163,15 +172,9 @@ def _check_name(name):
 
 
 def _pin_directory(path, *, leaf):
-    # MoveFileEx needs write sharing on its destination directory. On a private directory only trusted
-    # principals can change the reparse tag; deny delete sharing to pin its name. A shared ancestor
-    # also needs write sharing denied so another account cannot turn it into a junction during the walk.
-    try:
-        return _open(path, 0x20, _SHARE_READ | _SHARE_WRITE, _OPEN_EXISTING, folder=True, private=True)
-    except PermissionError:
-        if leaf:
-            raise
-        return _open(path, 0x20, _SHARE_READ, _OPEN_EXISTING, folder=True, private=False)
+    # Deny delete sharing to pin the name. MoveFileEx requires FILE_ADD_FILE on its destination
+    # directory, so allow write sharing. The ACL check separately covers writes to reparse attributes.
+    return _open(path, 0x20, _SHARE_READ | _SHARE_WRITE, _OPEN_EXISTING, folder=True, ancestor=not leaf)
 
 
 @contextmanager
@@ -209,19 +212,31 @@ def open_file(path, flags):
         return _file_fd(root / path.name, flags)
 
 
-def _file_fd(path, flags, *, allow_delete=True):
+def _file_fd(path, flags, *, share_delete=True, delete_access=False):
     access = 0x80000000  # GENERIC_READ
     if flags & os.O_RDWR:
         access |= 0x40000000
     elif flags & os.O_WRONLY:
         access = 0x40000000  # GENERIC_WRITE
+    if delete_access:
+        access |= 0x10000  # DELETE
     creation = _CREATE_NEW if flags & os.O_EXCL else _OPEN_ALWAYS if flags & os.O_CREAT else _OPEN_EXISTING
-    share = _SHARE_READ | _SHARE_WRITE | (_SHARE_DELETE if allow_delete else 0)
-    handle = _open(path, access, share, creation, folder=False, private=True)
+    share = _SHARE_READ | _SHARE_WRITE | (_SHARE_DELETE if share_delete else 0)
+    handle = _open(path, access, share, creation, folder=False)
     try:
-        return msvcrt.open_osfhandle(handle, flags & (os.O_APPEND | os.O_RDWR | os.O_WRONLY) | os.O_BINARY)
+        fd = msvcrt.open_osfhandle(handle, flags & (os.O_APPEND | os.O_RDWR | os.O_WRONLY) | os.O_BINARY)
     except BaseException:
         _close(handle)
+        raise
+    try:
+        info = os.fstat(fd)
+        if delete_access and info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+            raise PermissionError(errno.EACCES, "refusing to rotate a read-only log", str(path))
+        if info.st_nlink != 1:
+            raise PermissionError(errno.EACCES, "refusing a state file with multiple hard links", str(path))
+        return fd
+    except BaseException:
+        os.close(fd)  # open_osfhandle transferred ownership to the CRT descriptor.
         raise
 
 
@@ -231,13 +246,44 @@ def temporary(root, prefix):
     return _file_fd(path, os.O_RDWR | os.O_CREAT | os.O_EXCL), str(path)
 
 
+def replace_private(source, target):
+    """Publish within a pinned private directory, preserving any existing target that we cannot safely read."""
+    _check_name(target.name)
+    try:
+        fd = _file_fd(target, os.O_RDONLY)
+    except FileNotFoundError:
+        pass
+    else:
+        os.close(fd)
+    os.replace(source, target)
+
+
+@contextmanager
+def rotation_files(path, keep):
+    """Reserve DELETE on the rotation sources before any backup is shifted."""
+    with ExitStack() as held:
+        for generation in range(keep + 1):
+            current = path if generation == 0 else path.with_name(f"{path.name}.{generation}")
+            try:
+                fd = _file_fd(current, os.O_RDONLY, delete_access=True)
+            except FileNotFoundError:
+                continue
+            if generation == keep:
+                # The first rename must replace the oldest file. Windows can refuse an open destination
+                # even when it shares deletion; failure at this first step has changed no generations.
+                os.close(fd)
+            else:
+                held.callback(os.close, fd)
+        yield
+
+
 @contextmanager
 def locked(root, name):
     """Block on a byte of a stable sidecar; the lock may extend past EOF on an empty new file."""
     lock_name = "." + name + ".lock"
     _check_name(lock_name)
     with directory(root, create=True) as root:
-        fd = _file_fd(root / lock_name, os.O_RDWR | os.O_CREAT, allow_delete=False)
+        fd = _file_fd(root / lock_name, os.O_RDWR | os.O_CREAT, share_delete=False)
         try:
             handle = msvcrt.get_osfhandle(fd)
             offset = _Overlapped()

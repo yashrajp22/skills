@@ -189,7 +189,7 @@ def check_hooks_file(report, host, root, fix=None):
         return
     launchers = ("scripts/launch.py",)
     if host == "claude-code":
-        launchers = ("scripts/claude-hook.cmd",) if os.name == "nt" else ("scripts/claude-hook.cmd", *launchers)
+        launchers = ("scripts/claude-hook.ps1",) if os.name == "nt" else ("scripts/claude-hook.ps1", *launchers)
     missing = [e for e in events if not any(path in json.dumps(hooks.get(e)) for path in launchers)]
     if missing:
         report.add(host, "hooks registered", FAIL, "%s lacks a working launcher for %s" % (rel, ", ".join(missing)),

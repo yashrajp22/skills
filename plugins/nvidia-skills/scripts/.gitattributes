@@ -1,1 +1,2 @@
-claude-hook.ps1 text eol=lf
+claude-hook.sh text eol=lf
+claude-hook.cmd text eol=crlf

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ". \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-hook.ps1\"",
+            "command": "echo @'\n' >/dev/null; . \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-hook.sh\"; exit\n'@ | Out-Null\n& $env:ComSpec /d /v:off /s /c '\"\"%CLAUDE_PLUGIN_ROOT%\\scripts\\claude-hook.cmd\"\"'; exit $LASTEXITCODE",
             "timeout": 5
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ". \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-hook.ps1\"",
+            "command": "echo @'\n' >/dev/null; . \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-hook.sh\"; exit\n'@ | Out-Null\n& $env:ComSpec /d /v:off /s /c '\"\"%CLAUDE_PLUGIN_ROOT%\\scripts\\claude-hook.cmd\"\"'; exit $LASTEXITCODE",
             "timeout": 5
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ". \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-hook.ps1\"",
+            "command": "echo @'\n' >/dev/null; . \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-hook.sh\"; exit\n'@ | Out-Null\n& $env:ComSpec /d /v:off /s /c '\"\"%CLAUDE_PLUGIN_ROOT%\\scripts\\claude-hook.cmd\"\"'; exit $LASTEXITCODE",
             "onFailure": "continue",
             "timeout": 3
           }

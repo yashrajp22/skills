@@ -87,6 +87,88 @@ def rejected(operation):
     raise AssertionError("private storage accepted an unsafe path")
 
 
+def check_existing_state(tmp, session):
+    from compass._vendor.storage import atomic_json
+
+    existing = session.Session("existing", root=tmp / "existing destination")
+    require([existing.next_turn(), existing.next_turn()] == [0, 1], "existing state control failed")
+    state = existing.state_path
+    with everyone_grant(state, "R"):
+        original, modified = state.read_bytes(), state.stat().st_mtime_ns
+        rejected(existing.next_turn)
+        require(state.read_bytes() == original and state.stat().st_mtime_ns == modified,
+                "a refused state.json was replaced with default state")
+    require(existing.next_turn() == 2, "broad file refusal lost the saved turn counter")
+    passed("existing state.json with Everyone Read preserves its bytes, timestamp, and turn count")
+
+    probe = existing.dir / "gpu-probe.json"
+    atomic_json(probe, {"fixture": "original"})
+    with everyone_grant(probe, "R"):
+        original, modified = probe.read_bytes(), probe.stat().st_mtime_ns
+        rejected(lambda: atomic_json(probe, {"fixture": "replacement"}))
+        require(probe.read_bytes() == original and probe.stat().st_mtime_ns == modified,
+                "direct atomic JSON publication overwrote a broad existing GPU record")
+    passed("direct GPU-record atomic replacement preserves a previously existing broad-ACL file")
+
+    outside = tmp / "external state file"
+    outside.write_bytes(state.read_bytes())
+    original, modified = outside.read_bytes(), outside.stat().st_mtime_ns
+    state.unlink()
+    try:
+        state.symlink_to(outside)
+    except OSError as error:
+        if error.winerror != 1314:  # ERROR_PRIVILEGE_NOT_HELD
+            raise
+        print("SKIP file symlink destination requires Windows symbolic-link privileges", flush=True)
+        return
+    try:
+        require(state.lstat().st_reparse_tag == stat.IO_REPARSE_TAG_SYMLINK, "missing native file-symlink fixture")
+        rejected(existing.next_turn)
+        require(state.is_symlink() and os.path.samefile(state, outside),
+                "atomic state update replaced an existing reparse destination")
+        require(outside.read_bytes() == original and outside.stat().st_mtime_ns == modified,
+                "atomic state update changed the external symlink target")
+        passed("existing state.json file symlink and external sentinel survived the refused update")
+    finally:
+        state.unlink(missing_ok=True)
+
+
+def check_hardlinked_log(tmp, private_dir, stage_log):
+    from compass._vendor.storage import atomic_json
+
+    root, target_root = tmp / "hardlink plugin data", tmp / "hardlink external target"
+    require(private_dir.ensure_private_dir(root)[0] and private_dir.ensure_private_dir(target_root)[0],
+            "private hardlink fixture directories were not created")
+    target = target_root / "outside database.json"
+    atomic_json(target, {"opaque": "outside sentinel"})
+    alias = root / stage_log.LOG_NAME
+    os.link(target, alias)
+    require(os.path.samefile(alias, target) and target.stat().st_nlink == 2, "ordinary NTFS hardlink not established")
+    original, modified = target.read_bytes(), target.stat().st_mtime_ns
+    wrote = stage_log.log("session_started", "ok", "hardlink-test", data_dir=root)
+    require(not wrote and target.read_bytes() == original and target.stat().st_mtime_ns == modified,
+            f"hardlinked log modified a private file outside plugin data (append returned {wrote})")
+    passed("a same-volume regular-file hardlink cannot divert log writes into a private external sentinel")
+
+
+def check_ancestor_rights(tmp, private_dir, session):
+    ancestor = tmp / "ancestor permissions"
+    existing = ancestor / "private child"
+    require(private_dir.ensure_private_dir(ancestor)[0] and private_dir.ensure_private_dir(existing)[0],
+            "failed to create private ordinary ancestor/child control")
+    new_data = ancestor / "uncreated plugin directory"
+    with everyone_grant(ancestor, "(WA)"):
+        require(not private_dir.ensure_private_dir(new_data)[0] and not new_data.exists(),
+                "created a child below an ancestor allowing Everyone to change its junction attribute")
+    passed("effective Everyone WRITE_ATTRIBUTES on an ancestor prevents creation of a new data directory")
+    # An INHERIT_ONLY ACE is not effective on the ancestor; existing has its own protected DACL.
+    with everyone_grant(ancestor, "(OI)(CI)(IO)(WA)"):
+        require(private_dir.ensure_private_dir(existing)[0], "inherit-only grant incorrectly rejected private child")
+        require(session.Session("inheritance", root=existing).next_turn() == 0,
+                "existing protected child below an inherit-only ACE could not persist a turn")
+    passed("an inherit-only ancestor grant allowed an existing protected child to persist state")
+
+
 def check_containment(tmp, gpu_probe, private_dir, session, stage_log):
     # Give the external destination a valid private DACL. A missing junction check would otherwise
     # be masked by an unrelated refusal of the inherited temp directory permissions.
@@ -162,6 +244,9 @@ def check_containment(tmp, gpu_probe, private_dir, session, stage_log):
                 "appended to broad-ACL stage log")
         require(snapshot(broad) == old and snapshot(outside) == before, "broad log or another file was changed")
     passed("verified per-file Everyone Read/Modify rejected the unsafe HMAC key and stage log")
+    check_existing_state(tmp, session)
+    check_hardlinked_log(tmp, private_dir, stage_log)
+    check_ancestor_rights(tmp, private_dir, session)
 
 
 def fill_valid_log(path, limit):

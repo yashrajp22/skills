@@ -137,7 +137,11 @@ def make_pick(session_id, turn_index, skills, load, reason, router_version, *,
 def _read_object(path):
     try:
         value = read_json(path)
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
+        return None
+    except OSError:
+        if os.name == "nt":
+            raise  # An unreadable or unsafe state file must never become an empty state in a read-modify-write.
         return None
     return value if isinstance(value, dict) else None
 

@@ -23,7 +23,7 @@ def digest(content):
 
 
 def atomic_json(path, value):
-    path = Path(path)
+    path = Path(os.path.abspath(path)) if os.name == "nt" else Path(path)
     # Windows readers share DELETE so a concurrent read sees one full version during replacement.
     with windows_fs.directory(path.parent, create=True) if os.name == "nt" else nullcontext():
         if os.name == "nt":
@@ -35,9 +35,11 @@ def atomic_json(path, value):
             with os.fdopen(fd, "w") as stream:
                 json.dump(value, stream, indent=2, ensure_ascii=True, allow_nan=False)
                 stream.write("\n")
-            if os.name != "nt":
+            if os.name == "nt":
+                windows_fs.replace_private(name, path)
+            else:
                 os.chmod(name, 0o600)
-            os.replace(name, path)
+                os.replace(name, path)
         except BaseException:
             # Hooks have no end-of-run cleanup; discard a temporary file left by a failed write.
             try:
