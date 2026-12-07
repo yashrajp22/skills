@@ -7,6 +7,7 @@ import platform
 import re
 import shutil
 import subprocess
+import struct
 import sys
 from pathlib import Path
 
@@ -22,7 +23,7 @@ def snapshot(directory):
             for p in directory.rglob('*')}
 
 
-def hermes_prompt(installed):
+def hermes_prompt(installed, diagnose=False):
     spec = importlib.util.spec_from_file_location('installed_hermes_fixture', installed / '__init__.py',
                                                   submodule_search_locations=[str(installed)])
     package = importlib.util.module_from_spec(spec)
@@ -34,12 +35,30 @@ def hermes_prompt(installed):
     package.register(Context())
     response = callbacks['pre_llm_call'](session_id='diagnostic-proof', turn_id='first', user_message=PROMPT)
     print(json.dumps(response))
+    if diagnose and response is None:
+        shim = sys.modules[spec.name+'.hermes']
+        base = shim.child_env(shim._hermes_home())
+        print('Installed wrapper child environment names:',sorted(base),'interpreter:',sys.executable,'launch:',shim.LAUNCH, file=sys.stderr)
+        probes = {'original':(), 'SystemRoot':('SystemRoot',), 'WINDIR':('WINDIR',),
+                  'USERPROFILE':('USERPROFILE',), 'LOCALAPPDATA':('LOCALAPPDATA',),
+                  'windows-edition':('SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','COMSPEC','PATHEXT','TEMP','TMP')}
+        for key,names in probes.items():
+            chosen=dict(base,**{n:os.environ[n] for n in names if n in os.environ})
+            payload=shim.build_payload('pre_llm_call',dict(session_id='probe-'+key,turn_id='t',user_message=PROMPT),shim._cwd(),None)
+            child=subprocess.run([sys.executable,'-B',str(shim.LAUNCH),'--host','hermes','--schema','1','prompt'],
+                                 input=json.dumps(payload),env=chosen,capture_output=True,text=True,timeout=25)
+            print('raw callback child +',key,'exit',child.returncode,'cuDF',CUDF in child.stdout,'stderr',child.stderr[-450:],file=sys.stderr)
 
 
 def exercise(subject, root, revision, sids):
     assert os.name == 'nt' and sys.implementation.name == 'cpython' and sys.version_info[:2] == (3, 11)
     baseline = revision == BASELINE
-    print('Windows:', platform.platform(), 'CPython:', sys.version, 'revision:', revision, flush=True)
+    with open(sys.executable,'rb') as exe:
+        exe.seek(0x3c); exe.seek(struct.unpack('<I',exe.read(4))[0]+4)
+        machine=struct.unpack('<H',exe.read(2))[0]
+    expected_machine = {'X64':0x8664,'ARM64':0xaa64}[os.environ['RUNNER_ARCH'].upper()]
+    assert machine == expected_machine, (hex(machine),hex(expected_machine))
+    print('Windows:', platform.platform(), 'native CPython:', sys.version, 'PE machine:',hex(machine),'revision:', revision, flush=True)
     plugin = subject / 'plugins/nvidia-skills'
     scripts = plugin / 'scripts'
     parents = {}
@@ -144,7 +163,8 @@ def exercise(subject, root, revision, sids):
     for label in ('safe', 'unsafe'):
         hermes = parents[label][-1]
         data = hermes / 'plugin-data/nvidia-skills'
-        result = invoke(Path(__file__).resolve(),label,['--hermes-prompt',str(hermes/'plugins/nvidia-skills')])
+        result = invoke(Path(__file__).resolve(),label,['--hermes-prompt',str(hermes/'plugins/nvidia-skills'),label])
+        if result.stderr: print(result.stderr,flush=True)
         context = json.loads(result.stdout) if result.returncode==0 else None
         if label=='safe':
             expect('real installed Hermes callback on private state', result.returncode==0 and CUDF in (context or {}).get('context','')
@@ -164,6 +184,6 @@ def exercise(subject, root, revision, sids):
 
 if __name__ == '__main__':
     if sys.argv[1]=='--hermes-prompt':
-        hermes_prompt(Path(sys.argv[2]))
+        hermes_prompt(Path(sys.argv[2]),sys.argv[3]=='safe')
     else:
         exercise(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:])

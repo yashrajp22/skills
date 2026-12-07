@@ -3,6 +3,8 @@ $subject = Join-Path $env:GITHUB_WORKSPACE 'subject'
 $sha = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'subject.sha') -Raw).Trim()
 if ((& git -C $subject rev-parse HEAD).Trim() -ne $sha) { throw 'Incorrect checkout' }
 $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
+$os = Get-CimInstance Win32_OperatingSystem -Property Caption, BuildNumber
+Write-Host "Native guest: $($os.Caption) build $($os.BuildNumber), runner $env:RUNNER_ARCH"
 $group = 'SFDiag' + [guid]::NewGuid().ToString('N').Substring(0,10)
 $root = Join-Path ([IO.Path]::GetPathRoot($env:SystemRoot)) $group
 $sidType = [Security.Principal.SecurityIdentifier]
