@@ -1,0 +1,127 @@
+"""Offline, native process checks for the Windows diagnostic CLIs and their supplied ACL fixture."""
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+BASELINE = 'c5f0d3390a6acd2bce9d50ad1b4dc214c9af1050'
+PROMPT = 'Speed up a pandas groupby and merge on a 20 GB parquet dataset using the GPU with cuDF'
+CUDF = 'accelerated-computing-cudf'
+QUIET = 'Write a Python one-liner that reverses a string'
+
+
+def snapshot(directory):
+    return {p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None
+            for p in directory.rglob('*')}
+
+
+def exercise(subject, root, revision, sids):
+    assert os.name == 'nt' and sys.implementation.name == 'cpython' and sys.version_info[:2] == (3, 11)
+    baseline = revision == BASELINE
+    print('Windows:', platform.platform(), 'CPython:', sys.version, 'revision:', revision, flush=True)
+    plugin = subject / 'plugins/nvidia-skills'
+    scripts = plugin / 'scripts'
+    parents = {}
+    for label in ('safe', 'unsafe'):
+        profile = root / (label + '-profile')
+        appdata = profile / 'AppData'
+        local = appdata / 'Local'
+        tmp = local / 'Temp'
+        tmp.mkdir(parents=True)
+        hermes = local / 'hermes'
+        installed = hermes / 'plugins/nvidia-skills'
+        shutil.copytree(plugin, installed)
+        for name in ('plugin.yaml', '__init__.py'):
+            shutil.copy2(installed / 'hermes' / name, installed / name)
+        (hermes / 'config.yaml').write_text('plugins:\n  enabled:\n    - nvidia-skills\n', encoding='utf-8')
+        # Every possible data leaf and its immediate parent start absent.
+        assert not (hermes / 'plugin-data').exists()
+        parents[label] = (profile, appdata, local, tmp, hermes)
+    work = root / 'private work with spaces'
+    work.mkdir()
+    (work / 'keep.txt').write_text('pre-existing test control', encoding='utf-8')
+    keys = ('SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'PATH', 'PROCESSOR_ARCHITECTURE')
+    env = {name: os.environ[name] for name in keys if name in os.environ}
+    original = snapshot(root)
+    errors = []
+
+    def invoke(command, label, args):
+        profile, _appdata, local, tmp, hermes = parents[label]
+        selected = dict(env, USERPROFILE=str(profile), HOME=str(profile), LOCALAPPDATA=str(local),
+                        APPDATA=str(profile / 'AppData/Roaming'), HERMES_HOME=str(hermes),
+                        TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp), PYTHONDONTWRITEBYTECODE='1')
+        result = subprocess.run([sys.executable, '-B', str(scripts / command), *args], cwd=root, env=selected,
+                                stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
+        return result
+
+    def expect(name, condition, detail):
+        print(('PASS ' if condition else 'FAIL ') + name + ' | ' + str(detail).replace('\n',' ')[:1450], flush=True)
+        if not condition:
+            errors.append(name)
+
+    def reports_all(text):
+        refused = str(parents['unsafe'][1])
+        exact_path = re.search(re.escape(refused) + r'(?=[\s\'"),:;]|$)', text, re.IGNORECASE)
+        return bool(exact_path) and all(sid in text for sid in sids)
+
+    for label, explicit in [('safe',False), ('unsafe',False), ('unsafe',True)]:
+        options = ['--work-dir', str(work)] if explicit else []
+        suffix = f'{label} explicit={explicit}'
+        result = invoke('doctor.py', label, ['--json','--host','hermes',*options])
+        if baseline and explicit:
+            expect('doctor unsupported baseline option', result.returncode==2 and '--work-dir' in result.stderr, result.stderr)
+        else:
+            try:
+                report = json.loads(result.stdout)
+                checks = {r['check']: r for r in report['hosts']['hermes']['checks']}
+                data, routing = checks['data folder'], checks['routing dry run']
+                expect('doctor actual installed Hermes '+suffix, all(checks[k]['status']=='ok' for k in ('installed','enabled','hooks registered')), sorted(checks))
+                unsafe = label == 'unsafe'
+                state_detail = f"{data['status']} {data['detail']} {data['fix']}"
+                if not unsafe or baseline:
+                    expect('doctor missing data '+suffix, data['status']=='info', state_detail)
+                else:
+                    expect('doctor missing data '+suffix, data['status']=='fail' and reports_all(state_detail), state_detail)
+                route_detail = f"{routing['status']} {routing['detail']} {routing['fix']}"
+                if not unsafe or explicit:
+                    expect('doctor dry run '+suffix, routing['status']=='ok' and CUDF in route_detail, route_detail)
+                elif baseline:
+                    expect('doctor misleading dry run '+suffix, routing['status']=='fail' and not reports_all(route_detail), route_detail)
+                else:
+                    expect('doctor actionable dry run '+suffix, routing['status']=='fail' and reports_all(route_detail) and '--work-dir' in route_detail, route_detail)
+                expect('doctor status '+suffix, result.returncode==(1 if unsafe else 0) and report['healthy']==(not unsafe), result.returncode)
+            except (ValueError,KeyError) as error:
+                expect('doctor JSON '+suffix, False, (error, result.returncode, result.stdout[-400:], result.stderr[-400:]))
+        for args, mode in (([], 'all hosts'), (['--prompt', PROMPT], 'matching prompt')):
+            result = invoke('selftest.py', label, [*args,*options])
+            output = (result.stdout+'\n'+result.stderr).strip()
+            if baseline and explicit:
+                ok = result.returncode==2 and 'usage:' in output
+            elif label=='unsafe' and not explicit:
+                if baseline:
+                    ok = ((result.returncode==1 and 'FAIL' in output) if mode=='all hosts' else
+                          (result.returncode==0 and 'No note' in output and CUDF not in output))
+                else:
+                    ok = result.returncode!=0 and reports_all(output) and '--work-dir' in output and 'No note' not in output
+            else:
+                ok = result.returncode==0 and CUDF in output
+                if mode=='all hosts':
+                    ok = ok and 'selftest: PASS (0 failed)' in output and all(re.search(r'^PASS\s+'+host+r'\s+note\b',output,re.M) for host in ('claude-code','codex','cursor','hermes'))
+            expect('selftest '+mode+' '+suffix, ok, f'exit={result.returncode} '+output)
+        after = snapshot(root)
+        expect('no persistent state '+suffix, after == original, sorted(set(after).symmetric_difference(original))[:20])
+    quiet = invoke('selftest.py','safe',['--prompt', QUIET])
+    expect('genuine unmatched prompt', quiet.returncode==0 and 'No note' in quiet.stdout, quiet.stdout)
+    expect('final clean tree', snapshot(root)==original, 'all old files and directories retained')
+    if errors:
+        raise AssertionError(errors)
+
+
+if __name__ == '__main__':
+    exercise(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
