@@ -37,8 +37,6 @@ def exercise(subject, root, revision, sids):
         hermes = local / 'hermes'
         installed = hermes / 'plugins/nvidia-skills'
         shutil.copytree(plugin, installed)
-        for name in ('plugin.yaml', '__init__.py'):
-            shutil.copy2(installed / 'hermes' / name, installed / name)
         (hermes / 'config.yaml').write_text('plugins:\n  enabled:\n    - nvidia-skills\n', encoding='utf-8')
         # Every possible data leaf and its immediate parent start absent.
         assert not (hermes / 'plugin-data').exists()
@@ -105,7 +103,7 @@ def exercise(subject, root, revision, sids):
                 ok = result.returncode==2 and 'usage:' in output
             elif label=='unsafe' and not explicit:
                 if baseline:
-                    ok = ((result.returncode==1 and 'FAIL' in output) if mode=='all hosts' else
+                    ok = ((result.returncode==1 and 'selftest: FAIL (8 failed)' in output) if mode=='all hosts' else
                           (result.returncode==0 and 'No note' in output and CUDF not in output))
                 else:
                     ok = result.returncode!=0 and reports_all(output) and '--work-dir' in output and 'No note' not in output
