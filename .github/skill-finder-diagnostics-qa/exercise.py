@@ -1,5 +1,6 @@
 """Offline, native process checks for the Windows diagnostic CLIs and their supplied ACL fixture."""
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -19,6 +20,20 @@ QUIET = 'Write a Python one-liner that reverses a string'
 def snapshot(directory):
     return {p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None
             for p in directory.rglob('*')}
+
+
+def hermes_prompt(installed):
+    spec = importlib.util.spec_from_file_location('installed_hermes_fixture', installed / '__init__.py',
+                                                  submodule_search_locations=[str(installed)])
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = package
+    spec.loader.exec_module(package)
+    callbacks = {}
+    class Context:
+        register_hook = staticmethod(callbacks.__setitem__)
+    package.register(Context())
+    response = callbacks['pre_llm_call'](session_id='diagnostic-proof', turn_id='first', user_message=PROMPT)
+    print(json.dumps(response))
 
 
 def exercise(subject, root, revision, sids):
@@ -49,14 +64,15 @@ def exercise(subject, root, revision, sids):
     original = snapshot(root)
     errors = []
 
-    def invoke(command, label, args):
+    def environment(label):
         profile, _appdata, local, tmp, hermes = parents[label]
-        selected = dict(env, USERPROFILE=str(profile), HOME=str(profile), LOCALAPPDATA=str(local),
-                        APPDATA=str(profile / 'AppData/Roaming'), HERMES_HOME=str(hermes),
-                        TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp), PYTHONDONTWRITEBYTECODE='1')
-        result = subprocess.run([sys.executable, '-B', str(scripts / command), *args], cwd=root, env=selected,
-                                stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
-        return result
+        return dict(env, USERPROFILE=str(profile), HOME=str(profile), LOCALAPPDATA=str(local),
+                    APPDATA=str(profile / 'AppData/Roaming'), HERMES_HOME=str(hermes),
+                    TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp), PYTHONDONTWRITEBYTECODE='1')
+
+    def invoke(command, label, args):
+        return subprocess.run([sys.executable, '-B', str(scripts / command), *args], cwd=root, env=environment(label),
+                              stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
 
     def expect(name, condition, detail):
         print(('PASS ' if condition else 'FAIL ') + name + ' | ' + str(detail).replace('\n',' ')[:1450], flush=True)
@@ -117,9 +133,37 @@ def exercise(subject, root, revision, sids):
     quiet = invoke('selftest.py','safe',['--prompt', QUIET])
     expect('genuine unmatched prompt', quiet.returncode==0 and 'No note' in quiet.stdout, quiet.stdout)
     expect('final clean tree', snapshot(root)==original, 'all old files and directories retained')
+    if not baseline:
+        permanent = subject / '.github/scripts/tests/test_skill_finder_windows_diagnostics.py'
+        result = invoke(permanent,'safe',['-v'])
+        expect('packaged Windows CLI regressions', result.returncode==0 and 'Ran 2 tests' in result.stderr and 'skipped' not in result.stderr,
+               result.stdout+' '+result.stderr)
+        expect('packaged tests cleaned their state', snapshot(root)==original, sorted(set(snapshot(root)) ^ set(original)))
+
+    # Only the live callback may intentionally persist state. Re-snapshot afterward to check the subsequent doctor.
+    for label in ('safe', 'unsafe'):
+        hermes = parents[label][-1]
+        data = hermes / 'plugin-data/nvidia-skills'
+        result = invoke(Path(__file__).resolve(),label,['--hermes-prompt',str(hermes/'plugins/nvidia-skills')])
+        context = json.loads(result.stdout) if result.returncode==0 else None
+        if label=='safe':
+            expect('real installed Hermes callback on private state', result.returncode==0 and CUDF in (context or {}).get('context','')
+                   and (data/'sessions/diagnostic-proof/suggested.json').is_file(), (result.returncode,str(context)[:240],result.stderr))
+        else:
+            expect('real installed Hermes callback refusing unsafe state', result.returncode==0 and context is None and not data.exists(), (result.returncode,context,result.stderr))
+        post = snapshot(root)
+        check = invoke('doctor.py',label,['--host','hermes','--json'])
+        report = json.loads(check.stdout)
+        entry = next(r for r in report['hosts']['hermes']['checks'] if r['check']=='data folder')
+        expected_status = 'ok' if label=='safe' else 'info' if baseline else 'fail'
+        expect('doctor after real Hermes callback '+label, entry['status']==expected_status, entry)
+        expect('doctor preserved real hook data '+label, snapshot(root)==post, 'exact files after real callback')
     if errors:
         raise AssertionError(errors)
 
 
 if __name__ == '__main__':
-    exercise(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
+    if sys.argv[1]=='--hermes-prompt':
+        hermes_prompt(Path(sys.argv[2]))
+    else:
+        exercise(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
