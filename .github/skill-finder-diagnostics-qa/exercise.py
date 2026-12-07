@@ -164,7 +164,7 @@ def exercise(subject, root, revision, sids):
     if not baseline:
         permanent = subject / '.github/scripts/tests/test_skill_finder_windows_diagnostics.py'
         result = invoke(permanent,'safe',['-v'])
-        expect('packaged Windows CLI regressions', result.returncode==0 and 'Ran 2 tests' in result.stderr and 'skipped' not in result.stderr,
+        expect('packaged Windows CLI regressions', result.returncode==0 and 'Ran 3 tests' in result.stderr and 'skipped' not in result.stderr,
                result.stdout+' '+result.stderr)
         expect('packaged tests cleaned their state', snapshot(root)==original, sorted(set(snapshot(root)) ^ set(original)))
 
@@ -176,10 +176,13 @@ def exercise(subject, root, revision, sids):
         if result.stderr: print(result.stderr,flush=True)
         context = json.loads(result.stdout) if result.returncode==0 else None
         if label=='safe':
+            suggestions = data/'sessions/diagnostic-proof/suggested.json'
+            top_skill = json.loads(suggestions.read_text(encoding='utf-8'))['notes'][0][0] if suggestions.is_file() else None
             expect('real installed Hermes callback on private state', result.returncode==0 and CUDF in (context or {}).get('context','')
-                   and (data/'sessions/diagnostic-proof/suggested.json').is_file(), (result.returncode,str(context)[:240],result.stderr))
+                   and top_skill==CUDF, (result.returncode,'persisted first suggestion',top_skill,str(context)[:240],result.stderr))
         else:
-            expect('real installed Hermes callback refusing unsafe state', result.returncode==0 and context is None and not data.exists(), (result.returncode,context,result.stderr))
+            expect('real installed Hermes callback refusing unsafe state', result.returncode==0 and context is None and not data.exists(),
+                   (result.returncode,'context',context,'data exists',data.exists(),result.stderr))
         post = snapshot(root)
         check = invoke('doctor.py',label,['--host','hermes','--json'])
         report = json.loads(check.stdout)
