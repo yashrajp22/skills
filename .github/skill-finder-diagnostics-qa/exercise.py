@@ -37,17 +37,26 @@ def hermes_prompt(installed, diagnose=False):
     print(json.dumps(response))
     if diagnose and response is None:
         shim = sys.modules[spec.name+'.hermes']
-        base = shim.child_env(shim._hermes_home())
+        shipping_child_env = shim.child_env
+        base = shipping_child_env(shim._hermes_home())
         print('Installed wrapper child environment names:',sorted(base),'interpreter:',sys.executable,'launch:',shim.LAUNCH, file=sys.stderr)
-        probes = {'original':(), 'SystemRoot':('SystemRoot',), 'WINDIR':('WINDIR',),
-                  'USERPROFILE':('USERPROFILE',), 'LOCALAPPDATA':('LOCALAPPDATA',),
-                  'windows-edition':('SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','COMSPEC','PATHEXT','TEMP','TMP')}
+        probes = {'original':(), 'SystemRoot':('SystemRoot',), 'USERPROFILE':('USERPROFILE',),
+                  'both':('SystemRoot','USERPROFILE')}
         for key,names in probes.items():
             chosen=dict(base,**{n:os.environ[n] for n in names if n in os.environ})
-            payload=shim.build_payload('pre_llm_call',dict(session_id='probe-'+key,turn_id='t',user_message=PROMPT),shim._cwd(),None)
-            child=subprocess.run([sys.executable,'-B',str(shim.LAUNCH),'--host','hermes','--schema','1','prompt'],
-                                 input=json.dumps(payload),env=chosen,capture_output=True,text=True,timeout=25)
-            print('raw callback child +',key,'exit',child.returncode,'cuDF',CUDF in child.stdout,'stderr',child.stderr[-450:],file=sys.stderr)
+            shim.child_env = lambda home, child=chosen: child
+            try:
+                response = callbacks['pre_llm_call'](session_id='wrapped-'+key, turn_id='t', user_message=PROMPT)
+            finally:
+                shim.child_env = shipping_child_env
+            print('QA-only registered callback +',key,'cuDF',CUDF in (response or {}).get('context',''),file=sys.stderr)
+            payload=shim.build_payload('pre_llm_call',dict(session_id='raw-'+key,turn_id='t',user_message=PROMPT),shim._cwd(),None)
+            raw = ('import json,sys;sys.path.insert(0,sys.argv[1]);import launch;'
+                   'out=launch.run(["launch.py","--host","hermes","--schema","1","prompt"],sys.stdin);'
+                   'print(json.dumps(out))')
+            child=subprocess.run([sys.executable,'-B','-c',raw,str(shim.LAUNCH.parent)],input=json.dumps(payload),
+                                 env=chosen,capture_output=True,text=True,timeout=25)
+            print('uncaught launch.run +',key,'exit',child.returncode,'cuDF',CUDF in child.stdout,'stderr',child.stderr[-1150:],file=sys.stderr)
 
 
 def exercise(subject, root, revision, sids):
