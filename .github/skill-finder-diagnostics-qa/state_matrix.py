@@ -18,9 +18,12 @@ def inventory(root):
 
 
 def call(plugin, host, event, payload, env):
-    p = subprocess.run([sys.executable, '-B', str(plugin/'scripts/launch.py'), '--host', host, '--schema', '1', event],
+    command = ([sys.executable, '-B', str(Path(__file__).with_name('audit_refused.py')),str(plugin),host,event]
+               if 'SF_UNSAFE_ANCESTOR' in env else [sys.executable, '-B', str(plugin/'scripts/launch.py'),'--host',host,'--schema','1',event])
+    p = subprocess.run(command,
                        env=env, input=json.dumps(payload), text=True, capture_output=True, timeout=30)
     assert p.returncode == 0 and len(p.stdout.splitlines()) == 1, (p.returncode, p.stdout, p.stderr)
+    if 'SF_UNSAFE_ANCESTOR' in env: assert 'REFUSED_CONTENT_IO=0' in p.stderr,p.stderr
     return json.loads(p.stdout)
 
 
@@ -34,7 +37,7 @@ def check(subject, root):
     work.mkdir()
     refused = root/'unsafe-profile/AppData'
     # Both the implicit home and explicit override are placed below the effective inherited grant.
-    # Leave canaries in place to catch settings reads, consumption or unsafe writes.
+    # Count both normal file operations and native state-file handles in the refused subtree.
     for home in (root/'private-profile',refused):
         for sub in ('Roaming','Local','codex','cursor','hermes'):
             (home/sub).mkdir(exist_ok=True)
@@ -44,6 +47,8 @@ def check(subject, root):
         env.update(HOME=str(home),USERPROFILE=str(home),LOCALAPPDATA=str(home/'Local'),APPDATA=str(home/'Roaming'),
                    CODEX_HOME=str(home/'codex'),CURSOR_CONFIG_DIR=str(home/'cursor'),HERMES_HOME=str(home/'hermes'),
                    CLAUDE_CONFIG_DIR=str(home/'.claude'))
+        if label != 'private':
+            env['SF_UNSAFE_ANCESTOR'] = str(refused)
         if explicit:
             env['COMPASS_DATA_DIR'] = str(refused/'provided-state')
         initial = inventory(refused)
