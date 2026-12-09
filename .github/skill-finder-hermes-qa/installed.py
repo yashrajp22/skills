@@ -109,7 +109,12 @@ try:
     (data/"config.json").write_text('{"stage_log":true}',encoding="utf-8")
     doctor=subprocess.run([sys.executable,"-B",str(root/"scripts/doctor.py"),"--host","hermes","--json"],env=env,cwd=profile.parent,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=45)
     (ev/"installed-doctor.json").write_text(doctor.stdout,encoding="utf-8")
-    for phase in ("enabled","disabled"):
+    after=False
+    for phase in ("enabled","disabled","uninstalled"):
+        if phase=="uninstalled":
+            after=compare("restored")
+            subprocess.run([str(HOST),"plugins","remove","nvidia-skills"],env=env,cwd=profile.parent,check=True)
+            if root.exists(): raise RuntimeError("The package directory survived native removal.")
         if phase=="disabled":
             subprocess.run([str(HOST),"plugins","disable","nvidia-skills"],env=env,cwd=profile.parent,check=True)
         listed=subprocess.run([str(HOST),"plugins","list"],env=env,cwd=profile.parent,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=80)
@@ -128,16 +133,15 @@ try:
             subprocess.run([sys.executable,str(qa/"faults.py"),name],check=True,cwd=qa,timeout=540)
         stop_gateway(gateway)
         gateway=None;log.close();log=None
-    after=compare("restored")
     checks={}
-    for phase in ("enabled","disabled"):
+    for phase in ("enabled","disabled","uninstalled"):
         rows=json.loads((ev/(name+"-"+phase+"-native.json")).read_text())
         for r in rows:
             receipts=r["provider_requests"]
             wanted=phase=="enabled" and r["case"] in ("matching","specific")
             ok=r["turn_ok"] and bool(receipts) and all(x["injected"]==wanted for x in receipts)
             if wanted: ok=ok and all(x["approval_guidance"] and x["cudf" if r["case"]=="matching" else "neural"] for x in receipts)
-            if phase=="disabled":ok=ok and not r["stage_events"]
+            if phase!="enabled":ok=ok and not r["stage_events"]
             checks[phase+" "+r["path"]+" "+r["case"]]=ok
     for r in json.loads((ev/(name+"-fault-controls.json")).read_text()):
         ok=r["turn_returned"] and r["observed_tool_effect"] and not r["error_output_reached_model"] and not r["registered_guard_called"]

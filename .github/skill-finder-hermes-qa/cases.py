@@ -8,7 +8,7 @@ ev=qa/"evidence"
 cases=[("matching","speed up this pandas groupby on my GPU"),("unrelated","write a haiku about autumn"),
        ("generic","Help me deploy a secure web application."),("general","Which NVIDIA skills can help with simulation and robotics?"),
        ("specific","How can I turn real-world driving footage into a 3D neural scene for simulation?"),("adjacent","Help me deploy a secure OpenClaw agent.")]
-if mode=="disabled": cases=cases[:1]
+if mode in ("disabled","uninstalled"): cases=cases[:1]
 out=[]
 for path,case,prompt in [("cli",key,p) for key,p in cases]+[("gateway",key,p) for key,p in cases[:2]]:
     stage=profile/"plugin-data/nvidia-skills/stage-log.jsonl"
