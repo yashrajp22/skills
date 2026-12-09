@@ -44,7 +44,7 @@ try {
                     ($_.InheritanceFlags -band $inherit) -eq $inherit -and (-not ($_.PropagationFlags -band $io)) -and ($_.FileSystemRights -band $modify) -eq $modify })) { throw "Missing inherited effective Modify at $appData for $s" }
         Write-Host "Verified $appData inherited (OI)(CI)(M) for $s"
     }
-    & $python -I -B (Join-Path $PSScriptRoot 'exercise.py') $subject $root $sha @sids
+    & $python -I -B (Join-Path $PSScriptRoot 'v202.py') $subject $root $sha @sids
     if ($LASTEXITCODE) { throw "Diagnostic assertions failed with exit $LASTEXITCODE" }
 } finally {
     if ($madeGroup) { & "$env:WINDIR/System32/net.exe" localgroup $group /delete | Out-Null }
