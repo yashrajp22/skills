@@ -57,9 +57,9 @@ jobs:
         run: ./.github/skill-finder-diagnostics-qa/native.ps1
   installed-codex:
     env:
-      SF_PROBE_ONLY: ${{ contains(github.event.head_commit.message, '[codex-only]') }}
+      SF_PROBE_ONLY: ${{ contains(github.event.head_commit.message, '[codex-only]') || contains(github.event.head_commit.message, '[direct]') }}
       SF_PERCENT_PATH: ${{ contains(github.event.head_commit.message, '[literal-path]') || matrix.layout == 'literal' }}
-    if: "!contains(github.event.head_commit.message, '[preview]') && !contains(github.event.head_commit.message, '[time-only]')"
+    if: "!contains(github.event.head_commit.message, '[preview]') && (!contains(github.event.head_commit.message, '[time-only]') || contains(github.event.head_commit.message, '[direct]'))"
     name: Installed Codex on ${{ matrix.runner }} (${{ matrix.layout }})
     strategy:
       fail-fast: false
@@ -155,7 +155,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        first: [registered, python, powershell]
+        first: ${{ fromJSON(contains(github.event.head_commit.message, '[direct]') && '["direct"]' || '["registered", "python", "powershell"]') }}
         runner: [windows-2025, windows-11-arm]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

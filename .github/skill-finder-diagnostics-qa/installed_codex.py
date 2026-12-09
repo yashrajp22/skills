@@ -1,5 +1,5 @@
 """Drive a disposable Codex install with a localhost Responses API test fixture."""
-import argparse, hashlib, http.server, json, os, re, shutil, subprocess, sys, threading
+import argparse, hashlib, http.server, json, os, re, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 parser=argparse.ArgumentParser()
@@ -118,7 +118,10 @@ def go():
         if os.environ.get('SF_PROBE_ONLY')=='true' and tag not in ('positive','pretrust','removed') and not tag.startswith('diagnostic-'):
             return
         capture.clear();mode='tool' if run_tool else 'text'
+        start=time.monotonic()
         cp=run([binary,'exec','--skip-git-repo-check','-C',str(project),'--sandbox',sandbox,'--json',prompt],tag,extra=extra)
+        elapsed=time.monotonic()-start
+        if tag=='positive':print('NATIVE WALL complete trusted turn including actual plugin hook and model request',round(elapsed,3),flush=True)
         content=cp.stdout
         events=[json.loads(l) for l in content.splitlines() if l.startswith('{')]
         turns=any(o.get('type')=='turn.completed' for o in events)

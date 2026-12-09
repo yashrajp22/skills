@@ -25,14 +25,14 @@ try:
                             session_id='codex-hook',cwd=str(case.work))).encode()
     python=[str(exe),'-3','-I','-S','-B','-c','import sys;print(sys.version,sys.executable)']
     powershell=[str(sys32/'WindowsPowerShell/v1.0/powershell.exe'),'-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('ok')"]
-    operations={'registered':(cmd,True,payload),'python':(python,False,None),'powershell':(powershell,False,None)}
+    operations={'direct':(cmd,False,payload),'registered':(cmd,True,payload),'python':(python,False,None),'powershell':(powershell,False,None)}
     for name in [sys.argv[1],*operations, *operations]:
         command,shell,data = operations[name]
         start=time.monotonic()
-        p=subprocess.run(command,shell=shell,input=data,cwd=case.work,env=env,capture_output=True,timeout=50)
+        p=subprocess.run(command,shell=shell,input=data,cwd=case.work,env=env,capture_output=True,timeout=50,executable=str(sys32/'cmd.exe') if name=='direct' else None)
         elapsed=time.monotonic()-start
         stdout=p.stdout.decode(errors='replace')
-        if name=='registered':
+        if name in ('registered','direct'):
             print('TIMED',name,round(elapsed,3),'s, status',p.returncode,'cuDF',CUDF in stdout,'neutral',stdout.strip()=='{}','stderr bytes',len(p.stderr),flush=True)
             assert CUDF in stdout and p.returncode==0
         else:
