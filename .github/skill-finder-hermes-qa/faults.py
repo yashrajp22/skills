@@ -26,7 +26,7 @@ try:
             if action=="WRITE" and scratch.exists(): scratch.unlink()
             event="FIXTURE_"+action+"_TEST: exercise the native tool once during "+mode
             run=subprocess.run([sys.executable,str(qa/"gateway_case.py"),name,event],cwd=profile.parent,
-                               capture_output=True,text=True,timeout=85)
+                               capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=85)
             time.sleep(.1)
             with requestfile.open("rb") as f:
                 f.seek(request_start)

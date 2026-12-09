@@ -62,6 +62,24 @@ def compare(label):
     (ev/("installed-"+label+".json")).write_text(json.dumps(out,indent=2))
     return not changed and not missing and not mode_errors
 
+
+def stop_gateway(proc):
+    if os.name=="nt":
+        # The Windows console script can start a separate Python gateway process.
+        # Terminate only the process tree from this fixture and its own recorded gateway.
+        pidfile=profile/"gateway.pid"
+        pids=[proc.pid]
+        if pidfile.is_file():
+            record=json.loads(pidfile.read_text())
+            if Path(record.get("hermes_home",""))==profile and record.get("kind")=="hermes-gateway":
+                pids.append(record["pid"])
+        for pid in dict.fromkeys(pids):
+            subprocess.run(["taskkill.exe","/PID",str(pid),"/T","/F"],capture_output=True,timeout=20)
+    else:
+        proc.terminate()
+    try:proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:proc.kill();proc.wait()
+
 before=compare("before")
 pconfig=profile/"config.yaml"
 config=yaml.safe_load(pconfig.read_text(encoding="utf-8")) or {}
@@ -89,12 +107,12 @@ try:
         subprocess.run(["icacls.exe",str(data),"/inheritance:r","/grant:r","*"+sid+":(OI)(CI)F",
                         "*S-1-5-18:(OI)(CI)F","*S-1-5-32-544:(OI)(CI)F"],check=True,capture_output=True)
     (data/"config.json").write_text('{"stage_log":true}',encoding="utf-8")
-    doctor=subprocess.run([sys.executable,"-B",str(root/"scripts/doctor.py"),"--host","hermes","--json"],env=env,cwd=profile.parent,capture_output=True,text=True,timeout=45)
+    doctor=subprocess.run([sys.executable,"-B",str(root/"scripts/doctor.py"),"--host","hermes","--json"],env=env,cwd=profile.parent,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=45)
     (ev/"installed-doctor.json").write_text(doctor.stdout,encoding="utf-8")
     for phase in ("enabled","disabled"):
         if phase=="disabled":
             subprocess.run([str(HOST),"plugins","disable","nvidia-skills"],env=env,cwd=profile.parent,check=True)
-        listed=subprocess.run([str(HOST),"plugins","list"],env=env,cwd=profile.parent,capture_output=True,text=True,timeout=80)
+        listed=subprocess.run([str(HOST),"plugins","list"],env=env,cwd=profile.parent,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=80)
         (ev/("native-list-"+phase+".txt")).write_text("\n".join(s for s in listed.stdout.splitlines() if "nvidia-skills" in s),encoding="utf-8")
         log=(qa/("gateway-"+phase+".log")).open("wb")
         gateway=subprocess.Popen([str(HOST),"gateway","run"],env=env,cwd=profile.parent,stdout=log,stderr=subprocess.STDOUT)
@@ -108,9 +126,7 @@ try:
         subprocess.run([sys.executable,str(qa/"cases.py"),name,phase],check=True,cwd=qa,timeout=700)
         if phase=="enabled":
             subprocess.run([sys.executable,str(qa/"faults.py"),name],check=True,cwd=qa,timeout=540)
-        gateway.terminate()
-        try:gateway.wait(timeout=20)
-        except subprocess.TimeoutExpired: gateway.kill();gateway.wait()
+        stop_gateway(gateway)
         gateway=None;log.close();log=None
     after=compare("restored")
     checks={}
@@ -133,6 +149,6 @@ try:
     for key in checks:print(key,checks[key])
     if not all(checks.values()): raise SystemExit("A native case failed; see evidence.")
 finally:
-    if gateway is not None and gateway.poll() is None:gateway.terminate();gateway.wait(timeout=20)
+    if gateway is not None:stop_gateway(gateway)
     if log is not None:log.close()
     provider.terminate();provider.wait(timeout=8)

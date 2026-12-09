@@ -19,7 +19,7 @@ for path,case,prompt in [("cli",key,p) for key,p in cases]+[("gateway",key,p) fo
         cmd=[sys.executable,str(qa/"host_run.py"),name,"chat","--oneshot","-q",prompt]
     else:
         cmd=[sys.executable,str(qa/"gateway_case.py"),name,prompt]
-    p=subprocess.run(cmd,capture_output=True,text=True,cwd=profile.parent,timeout=95)
+    p=subprocess.run(cmd,capture_output=True,text=True,encoding="utf-8",errors="replace",cwd=profile.parent,timeout=95)
     with requestlog.open("rb") as f:
         f.seek(offset)
         records=[json.loads(line) for line in f if line.strip()]
