@@ -10,7 +10,7 @@ parser.add_argument('--binary', default='codex')
 args=parser.parse_args()
 lane=args.lane.resolve()
 if os.environ.get('SF_PERCENT_PATH')=='true':
-    lane=lane/'literal %SF_PATH_SENTINEL% (with spaces) café'
+    lane=lane/'literal %SF_PATH_SENTINEL% & (with spaces) café'
 lane.mkdir(parents=True,exist_ok=True)
 home=lane/'home'
 cfg=home/'.codex'
