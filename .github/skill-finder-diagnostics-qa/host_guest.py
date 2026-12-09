@@ -14,7 +14,7 @@ import tempfile
 import urllib.request
 
 from installed_claude import check
-from shell_matrix import group_policy, ps
+from shell_matrix import group_policy, ps, POLICY_QUERY
 
 
 def binary(root, arch, version):
@@ -79,7 +79,7 @@ if __name__=='__main__':
         forced=os.pathsep.join(map(str,paths)) if mode!='git-bash' else None
         policy=mode if mode in ('AllSigned','Restricted') else None
         with (stock(no_ps7=True) if mode!='git-bash' else nullcontext()), (group_policy(policy) if policy else nullcontext()):
-            actual=subprocess.check_output(ps(shell,'[string](Get-ExecutionPolicy -Scope MachinePolicy) + "|" + [string](Get-ExecutionPolicy)'),text=True).strip()
+            actual=subprocess.check_output(ps(shell,POLICY_QUERY),text=True).strip()
             if policy: assert actual==policy+'|'+policy,(policy,actual)
             print('Pinned plugin',revision,'Claude',version,'effective MachinePolicy|policy',actual,'scenario',mode,flush=True)
             check(subject,root/'case',cli,mode,old=version in ('2.1.295','2.1.309'),require_shell=(mode=='git-bash' or version in ('2.1.310','2.1.337')),

@@ -17,7 +17,7 @@ project=lane/'project'
 project.mkdir(exist_ok=True)
 (project/'sample.txt').write_text('release fixture\n')
 env={k:os.environ[k] for k in ('PATH','TMPDIR','TEMP','TMP','LANG','SystemRoot','WINDIR','COMSPEC','PATHEXT','ProgramFiles','ProgramW6432','SystemDrive','OS','PROCESSOR_ARCHITECTURE','ProgramData') if k in os.environ}
-env.update(HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(cfg),NO_COLOR='1',GIT_TERMINAL_PROMPT='0',CI='1',PYTHONDONTWRITEBYTECODE='1')
+env.update(RUST_LOG='codex_hooks=debug,codex_core::hooks=debug,codex_core::tools::sandboxing=debug',HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(cfg),NO_COLOR='1',GIT_TERMINAL_PROMPT='0',CI='1',PYTHONDONTWRITEBYTECODE='1')
 if os.name=='nt':
     for k,s in [('LOCALAPPDATA','Local'),('APPDATA','Roaming')]:
         folder=home/'AppData'/s;folder.mkdir(parents=True);env[k]=str(folder)
@@ -43,7 +43,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         items=json.dumps(obj.get('input',[]),ensure_ascii=False)
         tools=[v.get('name') for v in obj.get('tools',[]) if isinstance(v,dict)]
         has_result=any(v.get('type')=='function_call_output' for v in obj.get('input',[]) if isinstance(v,dict))
-        capture.append({'route':marker in items,'cudf':bool(re.search(r'1[.)] [^\n]{0,32}accelerated-computing-cudf',items)) if marker in items else False,'explicit': 'SKILL.md' in items and 'nvidia-skill-finder' in items,'lines': [line[:180] for line in items.split('\\n') if 'accelerated-computing-cudf' in line][:3], 'tool_returned':has_result, 'tool_names':tools})
+        tool_output=[v.get('output') for v in obj.get('input',[]) if isinstance(v,dict) and v.get('type')=='function_call_output']
+        capture.append({'tool_details':str(tool_output)[:900], 'route':marker in items,'cudf':bool(re.search(r'1[.)] [^\n]{0,32}accelerated-computing-cudf',items)) if marker in items else False,'explicit': 'SKILL.md' in items and 'nvidia-skill-finder' in items,'lines': [line[:180] for line in items.split('\\n') if 'accelerated-computing-cudf' in line][:3], 'tool_returned':has_result, 'tool_names':tools})
         if mode=='tool' and not has_result and len(capture)==1:
             name='exec_command' if 'exec_command' in tools else 'shell_command'
             command="[IO.File]::WriteAllText((Join-Path (Get-Location) 'release-tool.txt'),'confirmed'); [IO.File]::ReadAllText((Join-Path (Get-Location) 'release-tool.txt'))"
@@ -91,10 +92,10 @@ def go():
     report['source_matches']=inventory==digest(pinned/'plugins/nvidia-skills')
     script=plug/'scripts/codex_hook_trust.py'
     trust=[sys.executable,'-B',str(script)]
-    def turn(tag,prompt,expect,*,run_tool=False,extra=None,explicit=False):
+    def turn(tag,prompt,expect,*,run_tool=False,extra=None,explicit=False,sandbox='workspace-write'):
         global mode
         capture.clear();mode='tool' if run_tool else 'text'
-        cp=run([binary,'exec','--skip-git-repo-check','-C',str(project),'--sandbox','workspace-write','--json',prompt],tag,extra=extra)
+        cp=run([binary,'exec','--skip-git-repo-check','-C',str(project),'--sandbox',sandbox,'--json',prompt],tag,extra=extra)
         content=cp.stdout
         events=[json.loads(l) for l in content.splitlines() if l.startswith('{')]
         turns=any(o.get('type')=='turn.completed' for o in events)
@@ -105,13 +106,21 @@ def go():
         if explicit: measured.update(explicit_skill=first.get('explicit'));measured['pass'] &= bool(first.get('explicit'))
         if run_tool:
             tool_f=(project/'release-tool.txt'); measured.update(tool_output=any(m['tool_returned'] for m in capture), edited=tool_f.is_file() and tool_f.read_text().strip()=='confirmed');measured['pass'] &= bool(measured['edited'] and measured['tool_output']);tool_f.unlink(missing_ok=True)
+        if not measured['pass']:
+            stage=[l for l in cp.stderr.splitlines() if any(w in l.lower() for w in ('hook','shell','sandbox','failed','timeout','error'))]
+            ev=[o for o in events if 'hook' in str(o.get('type','')) or any(w in str(o).lower() for w in ('failed','timeout','disposition'))]
+            print('Native diagnostics',tag,'stderr',str(stage[-20:])[:2600], 'events',str(ev[-5:])[:1100], 'tool output',[m['tool_details'] for m in capture if m.get('tool_returned')],flush=True)
         report['cases'][tag]=measured;report_now();print(tag,measured,flush=True)
     positive='speed up this pandas groupby on my GPU'
     turn('pretrust',positive,False)
     cp=run(trust+['list','--codex',binary,'--cwd',str(project),'--plugin',pid],'hooks-before');require(cp,'list hooks')
     before=json.loads(cp.stdout);report['hooks']=before
     require(run(trust+['apply','--codex',binary,'--cwd',str(project),'--plugin',pid],'trust'),'trust')
-    turn('positive',positive,True);turn('unrelated','write a haiku about autumn',False)
+    turn('positive',positive,True)
+    if os.name=='nt':
+        turn('positive-disposable-full-access',positive,True,sandbox='danger-full-access')
+        turn('tool-disposable-full-access','Read and create the synthetic release-tool.txt fixture.',False,run_tool=True,sandbox='danger-full-access')
+    turn('unrelated','write a haiku about autumn',False)
     turn('adjacent','Help me deploy a secure web application.',False)
     turn('general','Which NVIDIA skills can help with simulation and robotics?',False)
     turn('specific','How can I turn real-world driving footage into a 3D neural scene for simulation?',True)

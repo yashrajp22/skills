@@ -23,6 +23,23 @@ def ps(shell, command):
             base64.b64encode(command.encode('utf-16-le')).decode()]
 
 
+# Restricted can prevent the built-in PowerShell.Security *module script* from importing.
+# Read the current engine's own SecuritySupport.GetExecutionPolicy overloads in that case.
+POLICY_QUERY = r"""
+$ErrorActionPreference='Stop'
+try {
+  $m=Get-ExecutionPolicy -Scope MachinePolicy
+  $e=Get-ExecutionPolicy
+} catch {
+  $t=[System.Management.Automation.PSObject].Assembly.GetType('System.Management.Automation.SecuritySupport',$true)
+  $b=[Reflection.BindingFlags]'NonPublic, Public, Static'
+  $scope=[Microsoft.PowerShell.ExecutionPolicyScope]
+  $m=$t.GetMethod('GetExecutionPolicy',$b,$null,[Type[]]@([string],$scope),$null).Invoke($null,@('Microsoft.PowerShell',[Microsoft.PowerShell.ExecutionPolicyScope]::MachinePolicy))
+  $e=$t.GetMethod('GetExecutionPolicy',$b,$null,[Type[]]@([string]),$null).Invoke($null,@('Microsoft.PowerShell'))
+}
+[Console]::WriteLine([string]$m+'|'+[string]$e)
+"""
+
 @contextmanager
 def group_policy(mode):
     # Only the fresh Actions guest may temporarily change machine-policy data.
@@ -126,7 +143,7 @@ def check(subject, root):
     for mode in ('Restricted','AllSigned'):
         with group_policy(mode):
             for shell,exe in [('ps5',ps5),('ps7',ps7)]:
-                q=run(ps(exe,'[string](Get-ExecutionPolicy -Scope MachinePolicy) + "|" + [string](Get-ExecutionPolicy)'))
+                q=run(ps(exe,POLICY_QUERY))
                 assert q.stdout.strip()==mode+'|'+mode,(exe,mode,q.stdout,q.stderr)
                 q=run([str(exe),'-NoProfile','-NonInteractive','-File',str(unsigned)])
                 assert q.returncode!=0 and 'UNSIGNED_RAN' not in q.stdout,(mode,q.stdout,q.stderr)
