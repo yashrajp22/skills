@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnostics:
-    if: "!contains(github.event.head_commit.message, '[codex-only]') && !contains(github.event.head_commit.message, '[time-only]') && !contains(github.event.head_commit.message, '[fd-probe]')"
+    if: "!contains(github.event.head_commit.message, '[codex-only]') && !contains(github.event.head_commit.message, '[time-only]') && !contains(github.event.head_commit.message, '[fd-probe]') && !contains(github.event.head_commit.message, '[cleanup-test]')"
     env:
       SF_PREVIEW: ${{ contains(github.event.head_commit.message, '[preview]') }}
     name: ${{ matrix.runner }} ${{ matrix.arch }} Python ${{ matrix.python }}
@@ -59,7 +59,7 @@ jobs:
     env:
       SF_PROBE_ONLY: ${{ contains(github.event.head_commit.message, '[codex-only]') || contains(github.event.head_commit.message, '[direct]') }}
       SF_PERCENT_PATH: ${{ contains(github.event.head_commit.message, '[literal-path]') || matrix.layout == 'literal' }}
-    if: "!contains(github.event.head_commit.message, '[preview]') && (!contains(github.event.head_commit.message, '[time-only]') || contains(github.event.head_commit.message, '[direct]')) && !contains(github.event.head_commit.message, '[fd-probe]')"
+    if: "!contains(github.event.head_commit.message, '[preview]') && (!contains(github.event.head_commit.message, '[time-only]') || contains(github.event.head_commit.message, '[direct]')) && !contains(github.event.head_commit.message, '[fd-probe]') && !contains(github.event.head_commit.message, '[cleanup-test]')"
     name: Installed Codex on ${{ matrix.runner }} (${{ matrix.layout }})
     strategy:
       fail-fast: false
@@ -103,20 +103,13 @@ jobs:
           }
   installed-claude:
     name: Claude ${{ matrix.version }} ${{ matrix.mode }} on ${{ matrix.runner }}
-    if: contains(github.event.head_commit.message, '[candidate]')
+    if: contains(github.event.head_commit.message, '[candidate]') || contains(github.event.head_commit.message, '[cleanup-test]')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 24
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {runner: windows-11-arm, version: '2.1.295', mode: stock}
-          - {runner: windows-2025, version: '2.1.309', mode: stock}
-          - {runner: windows-2025, version: '2.1.310', mode: stock}
-          - {runner: windows-11-arm, version: '2.1.337', mode: Restricted}
-          - {runner: windows-2025, version: '2.1.337', mode: AllSigned}
-          - {runner: windows-2025, version: '2.1.337', mode: no-runtime}
-          - {runner: windows-11-arm, version: '2.1.337', mode: git-bash}
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[cleanup-test]') && '[{"runner":"windows-11-arm","version":"2.1.337","mode":"git-bash"}]' || '[{"runner":"windows-11-arm","version":"2.1.295","mode":"stock"},{"runner":"windows-2025","version":"2.1.309","mode":"stock"},{"runner":"windows-2025","version":"2.1.310","mode":"stock"},{"runner":"windows-11-arm","version":"2.1.337","mode":"Restricted"},{"runner":"windows-2025","version":"2.1.337","mode":"AllSigned"},{"runner":"windows-2025","version":"2.1.337","mode":"no-runtime"},{"runner":"windows-11-arm","version":"2.1.337","mode":"git-bash"}]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

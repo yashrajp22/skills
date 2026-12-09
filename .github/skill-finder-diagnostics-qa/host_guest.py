@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 from installed_claude import check
@@ -54,6 +55,29 @@ def stock(no_ps7):
         for p,d in reversed(moved): d.rename(p)
 
 
+@contextmanager
+def disposable_host_root():
+    root=Path(tempfile.mkdtemp(prefix='SF-native-host-',dir=os.environ['RUNNER_TEMP']))
+    try:
+        yield root
+    finally:
+        # A background child of this native distribution can briefly keep its executable mapped.
+        for attempt in range(31):
+            try:
+                shutil.rmtree(root)
+                print('Native host disposable files removed',flush=True)
+                break
+            except PermissionError as exc:
+                if exc.winerror not in (5,32) or attempt==30:raise
+                if attempt==2:
+                    shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+                    script="Get-CimInstance Win32_Process -Filter \"Name = 'claude.exe'\" | Where-Object { $_.ExecutablePath -eq $env:SF_RELEASE_OWNED_EXE } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+                    subprocess.run([str(shell),'-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+                                   env=dict(os.environ,SF_RELEASE_OWNED_EXE=str(root/'claude.exe')),
+                                   capture_output=True,timeout=20)
+                time.sleep(.5)
+
+
 def root_and_version():
     subject=Path(os.environ['GITHUB_WORKSPACE'])/'subject'
     revision=subprocess.check_output(['git','-C',str(subject),'rev-parse','HEAD'],text=True).strip()
@@ -65,7 +89,7 @@ def root_and_version():
 if __name__=='__main__':
     subject,revision=root_and_version()
     version,mode=sys.argv[1:3];arch=os.environ['RUNNER_ARCH'].lower()
-    with tempfile.TemporaryDirectory(prefix='SF-native-host-',dir=os.environ['RUNNER_TEMP']) as d:
+    with disposable_host_root() as d:
         root=Path(d).resolve();cli=binary(root,arch,version)
         shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
         paths=[shell.parent,shell.parent.parent.parent,Path(sys.executable).parent]
