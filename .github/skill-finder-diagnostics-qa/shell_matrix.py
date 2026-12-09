@@ -31,7 +31,7 @@ try {
   $m=Get-ExecutionPolicy -Scope MachinePolicy
   $e=Get-ExecutionPolicy
 } catch {
-  $t=[System.Management.Automation.PSObject].Assembly.GetType('System.Management.Automation.SecuritySupport',$true)
+  $t=[System.Management.Automation.PSObject].Assembly.GetType('System.Management.Automation.Internal.SecuritySupport',$true)
   $b=[Reflection.BindingFlags]'NonPublic, Public, Static'
   $scope=[Microsoft.PowerShell.ExecutionPolicyScope]
   $m=$t.GetMethod('GetExecutionPolicy',$b,$null,[Type[]]@([string],$scope),$null).Invoke($null,@('Microsoft.PowerShell',[Microsoft.PowerShell.ExecutionPolicyScope]::MachinePolicy))
