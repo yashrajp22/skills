@@ -78,7 +78,7 @@ env.update(PATH=os.pathsep.join(paths),HOME=str(profile.parent),HERMES_HOME=str(
 wslenv = shutil.which("wsl.exe",path=env["PATH"]) if os.name=="nt" else None
 wsl = subprocess.run([wslenv,"--list","--quiet"],capture_output=True,timeout=20) if wslenv else None
 wsltext = (wsl.stdout+wsl.stderr).decode("utf-16-le","replace").replace("\0","").strip()[:320] if wsl else None
-meta = {"system":platform.platform(),"architecture":platform.machine(),"python":sys.version.split()[0],"host_source":"2e0157dd930767521e3f9ed1a7f61a7b59a0576d","host_binary":binary.name,"path_exposes_bash":bool(shutil.which("bash",path=env["PATH"])),"wsl_status":wsl.returncode if wsl else None,"wsl_inventory":wsltext}
+meta = {"system":platform.platform(),"architecture":platform.machine(),"python":sys.version.split()[0],"host_source":"2e0157dd930767521e3f9ed1a7f61a7b59a0576d","host_binary":binary.name,"bash_path":shutil.which("bash",path=env["PATH"]), "git_executable":shutil.which("git",path=env["PATH"]), "path_exposes_bash":bool(shutil.which("bash",path=env["PATH"])),"wsl_status":wsl.returncode if wsl else None,"wsl_inventory":wsltext}
 write_result("host.json",meta)
 print(json.dumps(meta),flush=True)
 with (qa/"gateway.log").open("wb") as log:
