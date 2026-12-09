@@ -77,6 +77,7 @@ def check(subject, root, quick=False):
     source=Path(__file__).with_name('TracePython.cs')
     r=run([str(csc),'/nologo','/target:exe','/out:'+str(shim/'py.exe'),str(source)])
     assert r.returncode==0, r.stderr+r.stdout
+    shutil.copy2(shim/'py.exe',shim/'nvidia-smi.exe')
     alias=root/'store/WindowsApps'
     alias.mkdir(parents=True)
     for name in ('py.exe','python.exe','python3.exe'):
@@ -171,5 +172,23 @@ def check(subject, root, quick=False):
                 row(shell,'UserPromptSubmit','claude',[shim],'hit',1)
                 row(shell,'UserPromptSubmit','codex',[shim],'hit',1)
                 print('PASS machine policy',mode,shell,'unsigned .ps1 blocked and registered .cmd ran',flush=True)
+    if not quick:
+        # The unsupported floor must be exercised by a real 3.8 interpreter, independently of the failing launcher stub.
+        import io, hashlib, urllib.request, zipfile
+        uri='https://www.python.org/ftp/python/3.8.10/python-3.8.10-embed-amd64.zip'
+        with urllib.request.urlopen(uri,timeout=45) as body:blob=body.read()
+        assert hashlib.sha256(blob).hexdigest()=='abbe314e9b41603dde0a823b76f5bbbe17b3de3e5ac4ef06b759da5466711271'
+        legacy=root/'official-38';legacy.mkdir()
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:z.extractall(legacy)
+        old=legacy/'python.exe';v=run([str(old),'--version'])
+        assert v.returncode==0 and '3.8.10' in v.stdout,v
+        print('Verified official CPython 3.8.10, expected neutral response',flush=True)
+        row('ps5','UserPromptSubmit','claude',[shim],'neutral',1,{'SF_REAL_PYTHON':str(old)})
+        for trigger in ('startup','clear','resume','compact'):
+            cmd=files['hooks']['SessionStart'][0]['hooks'][0]['command']
+            o,attempts=shell_call('ps5',cmd,{'hook_event_name':'SessionStart','source':trigger,'session_id':'no-probe','cwd':str(root)},[shim])
+            assert len(attempts)==1 and 'nvidia-smi' not in attempts[0],(trigger,attempts)
+            assert bool(o.get('hookSpecificOutput',{}).get('reloadSkills'))==(trigger in ('startup','clear')),(trigger,o)
+        print('PASS four SessionStart triggers: no nvidia-smi invocation, expected reload on startup/clear',flush=True)
     for script in (plugin/'scripts').glob('*.cmd'):
         assert b'\r' not in script.read_bytes(), script

@@ -56,6 +56,8 @@ jobs:
         shell: pwsh
         run: ./.github/skill-finder-diagnostics-qa/native.ps1
   installed-codex:
+    env:
+      SF_PROBE_ONLY: ${{ contains(github.event.head_commit.message, '[codex-only]') }}
     if: "!contains(github.event.head_commit.message, '[preview]')"
     name: Installed Codex on ${{ matrix.runner }}
     strategy:

@@ -21,6 +21,7 @@ class TracePython {
         var argv = new List<string>(args);
         File.AppendAllText(Environment.GetEnvironmentVariable("SF_PY_TRACE"),
                            Path.GetFileName(Environment.GetCommandLineArgs()[0])+" "+String.Join(" ",args)+"\n");
+        if (Path.GetFileName(Environment.GetCommandLineArgs()[0]).Equals("nvidia-smi.exe",StringComparison.OrdinalIgnoreCase)) return 75;
         if (argv.Count>0 && argv[0]=="-3") argv.RemoveAt(0);
         if (Environment.GetEnvironmentVariable("SF_FAKE_UNSUPPORTED")=="1") return 103;
         var child = new ProcessStartInfo(exe, String.Join(" ",argv.ConvertAll(Quote).ToArray()));

@@ -109,6 +109,8 @@ def go():
         return records[-18:]
     def turn(tag,prompt,expect,*,run_tool=False,extra=None,explicit=False,sandbox='workspace-write'):
         global mode
+        if os.environ.get('SF_PROBE_ONLY')=='true' and tag not in ('positive','pretrust','removed') and not tag.startswith('diagnostic-'):
+            return
         capture.clear();mode='tool' if run_tool else 'text'
         cp=run([binary,'exec','--skip-git-repo-check','-C',str(project),'--sandbox',sandbox,'--json',prompt],tag,extra=extra)
         content=cp.stdout
@@ -153,8 +155,9 @@ def go():
         probe=Path(__file__).with_name('codex_probe.py').resolve()
         marker=lane/'instrumented-hook.jsonl'
         probes={
-            'diagnostic-long-timeout':(base['hooks']['UserPromptSubmit'][0]['hooks'][0]['commandWindows'],25),
-            'diagnostic-cmd-direct':(r'cmd.exe /d /c call "%PLUGIN_ROOT%\scripts\run-hook.cmd" codex prompt',12),
+            'diagnostic-ps-concat':('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "& ([Environment]::GetEnvironmentVariable(\'PLUGIN_ROOT\') + \'/scripts/run-hook.cmd\') codex prompt"',5),
+            'diagnostic-cmd-direct':(r'cmd.exe /d /c call "%PLUGIN_ROOT%\scripts\run-hook.cmd" codex prompt',5),
+            'diagnostic-cmd-no-call':(r'cmd.exe /d /s /c ""%PLUGIN_ROOT%\scripts\run-hook.cmd" codex prompt"',5),
             'diagnostic-argv-stdin':('cmd.exe /d /c call "'+sys.executable+'" -B "'+str(probe)+'" "'+str(marker)+'"',12),
         }
         try:
