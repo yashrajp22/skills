@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnostics:
+    if: "!contains(github.event.head_commit.message, '[codex-only]')"
     env:
       SF_PREVIEW: ${{ contains(github.event.head_commit.message, '[preview]') }}
     name: ${{ matrix.runner }} ${{ matrix.arch }} Python ${{ matrix.python }}

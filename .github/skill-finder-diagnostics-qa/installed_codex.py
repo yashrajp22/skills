@@ -146,6 +146,32 @@ def go():
     turn('disabled',positive,False,extra={'CLAUDE_PLUGIN_OPTION_PER_PROMPT_PICK':'false'})
     turn('explicit-disabled','$nvidia-skill-finder Which NVIDIA skills can help with simulation and robotics?',False,extra={'CLAUDE_PLUGIN_OPTION_PER_PROMPT_PICK':'false'},explicit=True)
     report['installed_unchanged']=inventory==digest(plug)
+    if os.name=='nt' and not report['cases']['positive']['pass']:
+        config=plug/'hooks/codex-hooks.json'
+        original=config.read_bytes()
+        base=json.loads(original)
+        probe=Path(__file__).with_name('codex_probe.py').resolve()
+        marker=lane/'instrumented-hook.jsonl'
+        probes={
+            'diagnostic-long-timeout':(base['hooks']['UserPromptSubmit'][0]['hooks'][0]['commandWindows'],25),
+            'diagnostic-cmd-direct':(r'cmd.exe /d /c call "%PLUGIN_ROOT%\scripts\run-hook.cmd" codex prompt',12),
+            'diagnostic-argv-stdin':('cmd.exe /d /c call "'+sys.executable+'" -B "'+str(probe)+'" "'+str(marker)+'"',12),
+        }
+        try:
+            for name,(hook_command,timeout) in probes.items():
+                contents=json.loads(original)
+                contents['hooks'].pop('SessionStart',None)
+                row=contents['hooks']['UserPromptSubmit'][0]['hooks'][0]
+                row['commandWindows']=hook_command;row['timeout']=timeout
+                config.write_text(json.dumps(contents),encoding='utf-8')
+                trusted=run(trust+['apply','--codex',binary,'--cwd',str(project),'--plugin',pid],name+'-trust')
+                require(trusted,name+' re-trust')
+                turn(name,positive,True,sandbox='danger-full-access')
+                print('QA-only registered command',name,hook_command,timeout,
+                      marker.read_text(errors='replace') if marker.exists() else 'no synthetic invocation yet', flush=True)
+        finally:
+            config.write_bytes(original)
+            assert digest(plug)==inventory
     require(run(trust+['remove','--plugin',pid],'remove-trust'),'remove trust')
     require(run([binary,'plugin','remove',pid],'remove-plugin'),'remove plugin')
     turn('removed',positive,False)
