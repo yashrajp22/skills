@@ -99,7 +99,7 @@ def check(subject, root, cli, mode='normal', old=False, require_shell=True, forc
                 (work/name).unlink(missing_ok=True)
             debug=root/(label+'.log')
             try:
-                invoke(['--debug-file',str(debug),'-p','--output-format','json','--tools','Write,Bash,PowerShell',
+                completed=invoke(['--debug-file',str(debug),'-p','--output-format','json','--tools','Write,Bash,PowerShell',
                         '--allowedTools','Write,Bash,PowerShell','--permission-mode','acceptEdits','--add-dir',str(work),
                         '--max-turns','5','--model','claude-sonnet-4-5','--no-session-persistence',prompt],True)
             except RuntimeError:
@@ -107,7 +107,16 @@ def check(subject, root, cli, mode='normal', old=False, require_shell=True, forc
                     print('Host trace',*[s[:200] for s in debug.read_text(errors='replace').splitlines()
                           if any(x in s for x in ('error','plugin','hook'))][-10:],sep='\n',flush=True)
                 raise
-            assert histories and (work/'agent-edited.txt').read_text()=='native agent edit',(label,'native Write missing')
+            if not (work/'agent-edited.txt').is_file() or not histories:
+                print('Claude CLI output:',(completed.stdout+completed.stderr)[-1600:],flush=True)
+                entries=[b for m in (histories[-1] if histories else []) for b in (m.get('content') if isinstance(m.get('content'),list) else [])
+                         if isinstance(b,dict) and b.get('type')=='tool_result']
+                print('Tool results:', [(b.get('is_error'),str(b.get('content'))[:500]) for b in entries],flush=True)
+                if debug.exists():
+                    trace=debug.read_text(errors='replace').splitlines()
+                    print('Native hook/tool trace:','\n'.join(s[:350] for s in trace if any(k in s.lower() for k in ('hook','error','denied','approval','tool','path'))) [-2400:],flush=True)
+                raise AssertionError((label,'native Write missing'))
+            assert (work/'agent-edited.txt').read_text()=='native agent edit'
             shelled=(work/'agent-shell.txt').is_file() and (work/'agent-shell.txt').read_text()=='native shell action'
             if require_shell: assert shelled,(label,'native shell action missing',str(histories[-1])[-650:])
             hit=any(HIT in json.dumps(m) for m in histories)

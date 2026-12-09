@@ -75,12 +75,12 @@ def check(subject, root):
     env={**headers,'SF_REAL_PYTHON':str(real),'SF_PY_TRACE':str(trace),
          'CLAUDE_PLUGIN_ROOT':str(plugin),'PLUGIN_ROOT':str(plugin),'CURSOR_PLUGIN_ROOT':str(plugin),
          'HOME':str(private),'USERPROFILE':str(private),'LOCALAPPDATA':str(private/'Local'),'APPDATA':str(private/'Roaming'),
-         'TEMP':str(root),'TMP':str(root),'COMPASS_DATA_DIR':str(root/'hook state'),'MSYS_NO_PATHCONV':'1','OS':'Windows_NT'}
+         'TEMP':str(root),'TMP':str(root),'COMPASS_DATA_DIR':str(root/'hook state'),'MSYS_NO_PATHCONV':'1','OS':'Windows_NT','LANG':'C.UTF-8','LC_ALL':'C.UTF-8'}
     files={n:json.loads((plugin/'hooks'/f'{n}.json').read_bytes())['hooks'] for n in ('hooks','codex-hooks','cursor-hooks')}
     def shell_call(shell, command, payload, entries, extra=None, cwd=None):
         childenv={**env,'PATH':os.pathsep.join(map(str,[*entries,system,ps5.parent])),**(extra or {})}
         if shell=='bash':
-            pathspec=subprocess.check_output([str(gitusr/'cygpath.exe'),'-u',str(plugin)],text=True).strip()
+            pathspec=subprocess.check_output([str(gitusr/'cygpath.exe'),'-u',str(plugin)],text=True,encoding='utf-8',env={**os.environ,'LANG':'C.UTF-8','LC_ALL':'C.UTF-8'}).strip()
             childenv['CLAUDE_PLUGIN_ROOT']=pathspec
             childenv['PATH']+=os.pathsep+str(gitusr)
             command=command.replace('${CLAUDE_PLUGIN_ROOT}',pathspec)

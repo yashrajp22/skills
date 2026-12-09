@@ -65,8 +65,8 @@ def root_and_version():
 if __name__=='__main__':
     subject,revision=root_and_version()
     version,mode=sys.argv[1:3];arch=os.environ['RUNNER_ARCH'].lower()
-    with tempfile.TemporaryDirectory(prefix='SF-native-host-') as d:
-        root=Path(d);cli=binary(root,arch,version)
+    with tempfile.TemporaryDirectory(prefix='SF-native-host-',dir=os.environ['RUNNER_TEMP']) as d:
+        root=Path(d).resolve();cli=binary(root,arch,version)
         shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
         paths=[shell.parent,shell.parent.parent.parent,Path(sys.executable).parent]
         # Native cmd/where and stock shell, deliberately exclude all Git Bash and PS7 PATH entries.
