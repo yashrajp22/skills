@@ -19,7 +19,7 @@ project=lane/'project'
 project.mkdir(exist_ok=True)
 (project/'sample.txt').write_text('release fixture\n')
 env={k:os.environ[k] for k in ('PATH','TMPDIR','TEMP','TMP','LANG','SystemRoot','WINDIR','COMSPEC','PATHEXT','ProgramFiles','ProgramW6432','SystemDrive','OS','PROCESSOR_ARCHITECTURE','ProgramData') if k in os.environ}
-env.update(RUST_LOG='codex_hooks=debug,codex_core::hooks=debug,codex_core::tools::sandboxing=debug',HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(cfg),NO_COLOR='1',GIT_TERMINAL_PROMPT='0',CI='1',PYTHONDONTWRITEBYTECODE='1')
+env.update(PYTHONUTF8='1',RUST_LOG='codex_hooks=debug,codex_core::hooks=debug,codex_core::tools::sandboxing=debug',HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(cfg),NO_COLOR='1',GIT_TERMINAL_PROMPT='0',CI='1',PYTHONDONTWRITEBYTECODE='1')
 if os.name=='nt':
     for k,s in [('LOCALAPPDATA','Local'),('APPDATA','Roaming')]:
         folder=home/'AppData'/s;folder.mkdir(parents=True);env[k]=str(folder)
@@ -28,7 +28,7 @@ if os.environ.get('SF_PERCENT_PATH')=='true':
 binary=shutil.which(args.binary) or args.binary
 pid='nvidia-skills@nvidia-official'
 def run(cmd,tag,extra=None,timeout=100):
-    cp=subprocess.run(cmd,env=dict(env,**(extra or {})),cwd=project,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout)
+    cp=subprocess.run(cmd,env=dict(env,**(extra or {})),cwd=project,stdin=subprocess.DEVNULL,capture_output=True,encoding='utf-8',errors='replace',timeout=timeout)
     (lane/(tag+'.log')).write_text(cp.stdout+cp.stderr)
     return cp
 def digest(p):
@@ -91,9 +91,9 @@ def go():
     add=[binary,'plugin','marketplace','add',args.source,'--ref',args.ref,'--sparse','.agents/plugins','--sparse','plugins/nvidia-skills','--json']
     require(run(add,'marketplace'),'marketplace add')
     install=run([binary,'plugin','add',pid,'--json'],'install');require(install,'install')
-    ix=json.loads(install.stdout);plug=Path(ix['installedPath']);report.update(version=ix['version'],installed_path=str(plug));inventory=digest(plug)
+    ix=json.loads(install.stdout);plug=Path(ix['installedPath']);report.update(version=ix['version'],installed_path=str(plug));inventory=digest(plug);assert plug.is_dir() and len(inventory)>80,('native installed path',str(plug),len(inventory))
     pinned=cfg/'.tmp/marketplaces/nvidia-official'
-    report['source_matches']=inventory==digest(pinned/'plugins/nvidia-skills')
+    report['source_matches']=inventory==digest(pinned/'plugins/nvidia-skills');assert report['source_matches'],'source/plugin file bytes differ'
     script=plug/'scripts/codex_hook_trust.py'
     trust=[sys.executable,'-B',str(script)]
     def hook_diagnostics():

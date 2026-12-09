@@ -90,7 +90,7 @@ jobs:
           $fixture = '.github/skill-finder-diagnostics-qa/'
           $sha = (Get-Content ($fixture+'subject.sha') -Raw).Trim()
           $repo = (Get-Content ($fixture+'repository.txt') -Raw).Trim()
-          python -B ($fixture+'installed_codex.py') (Join-Path $env:RUNNER_TEMP 'codex-lane') $repo $sha --binary $env:SF_CODEX_EXE
+          python -X utf8 -B ($fixture+'installed_codex.py') (Join-Path $env:RUNNER_TEMP 'codex-lane') $repo $sha --binary $env:SF_CODEX_EXE
           $code = $LASTEXITCODE
           if ($code) {
             $result=Join-Path $env:RUNNER_TEMP 'codex-lane/results.json'
