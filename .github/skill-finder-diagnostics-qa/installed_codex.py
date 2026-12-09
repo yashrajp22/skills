@@ -1,0 +1,129 @@
+"""Drive a disposable Codex install with a localhost Responses API test fixture."""
+import argparse, hashlib, http.server, json, os, re, shutil, subprocess, sys, threading
+from pathlib import Path
+
+parser=argparse.ArgumentParser()
+parser.add_argument('lane', type=Path)
+parser.add_argument('source')
+parser.add_argument('ref')
+parser.add_argument('--binary', default='codex')
+args=parser.parse_args()
+lane=args.lane.resolve()
+lane.mkdir(parents=True,exist_ok=True)
+home=lane/'home'
+cfg=home/'.codex'
+cfg.mkdir(parents=True,exist_ok=True)
+project=lane/'project'
+project.mkdir(exist_ok=True)
+(project/'sample.txt').write_text('release fixture\n')
+env={k:os.environ[k] for k in ('PATH','TMPDIR','TEMP','TMP','LANG','SystemRoot','WINDIR','COMSPEC','PATHEXT','ProgramFiles','ProgramW6432','SystemDrive','OS','PROCESSOR_ARCHITECTURE','ProgramData') if k in os.environ}
+env.update(HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(cfg),NO_COLOR='1',GIT_TERMINAL_PROMPT='0',CI='1',PYTHONDONTWRITEBYTECODE='1')
+if os.name=='nt':
+    for k,s in [('LOCALAPPDATA','Local'),('APPDATA','Roaming')]:
+        folder=home/'AppData'/s;folder.mkdir(parents=True);env[k]=str(folder)
+binary=shutil.which(args.binary) or args.binary
+pid='nvidia-skills@nvidia-official'
+def run(cmd,tag,extra=None,timeout=100):
+    cp=subprocess.run(cmd,env=dict(env,**(extra or {})),cwd=project,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout)
+    (lane/(tag+'.log')).write_text(cp.stdout+cp.stderr)
+    return cp
+def digest(p):
+    return {str(f.relative_to(p)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(p.rglob('*')) if f.is_file()}
+def require(cp,tag):
+    if cp.returncode: raise RuntimeError(tag+': '+(cp.stdout+cp.stderr)[-700:])
+def git(*cmd):
+    return subprocess.check_output(['git','-C',str(project), *cmd],text=True).strip()
+capture=[]
+mode='text'
+marker='NVIDIA Skill Finder: these NVIDIA skills may be relevant'
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def do_POST(self):
+        obj=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        items=json.dumps(obj.get('input',[]),ensure_ascii=False)
+        tools=[v.get('name') for v in obj.get('tools',[]) if isinstance(v,dict)]
+        has_result=any(v.get('type')=='function_call_output' for v in obj.get('input',[]) if isinstance(v,dict))
+        capture.append({'route':marker in items,'cudf':bool(re.search(r'1[.)] [^\n]{0,32}accelerated-computing-cudf',items)) if marker in items else False,'explicit': 'SKILL.md' in items and 'nvidia-skill-finder' in items,'lines': [line[:180] for line in items.split('\\n') if 'accelerated-computing-cudf' in line][:3], 'tool_returned':has_result, 'tool_names':tools})
+        if mode=='tool' and not has_result and len(capture)==1:
+            name='exec_command' if 'exec_command' in tools else 'shell_command'
+            command="[IO.File]::WriteAllText((Join-Path (Get-Location) 'release-tool.txt'),'confirmed'); [IO.File]::ReadAllText((Join-Path (Get-Location) 'release-tool.txt'))"
+            arguments={('cmd' if name=='exec_command' else 'command'):command,'workdir':str(project)}
+            item={'id':'fc_one','type':'function_call','name':name,'call_id':'call_one','arguments':json.dumps(arguments),'status':'completed'}
+        else:
+            item={'id':'msg_one','type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':'Fixture complete.','annotations':[]}]}
+        response={'id':'resp_case','object':'response','created_at':1,'status':'completed','model':obj.get('model','gpt-5.1-codex'),'output':[item],'usage':{'input_tokens':25,'output_tokens':5,'total_tokens':30}}
+        self.send_response(200);self.send_header('Content-type','text/event-stream');self.end_headers()
+        def send(typ,**info):
+            self.wfile.write(('event: '+typ+'\ndata: '+json.dumps(dict(type=typ,**info))+'\n\n').encode())
+        send('response.created',response=dict(response,status='in_progress',output=[]))
+        send('response.output_item.added',output_index=0,item=dict(item,status='in_progress',**({'content':[]} if item['type']=='message' else {'arguments':''})))
+        if item['type']=='message': send('response.output_text.delta',item_id=item['id'],output_index=0,content_index=0,delta='Fixture complete.')
+        send('response.output_item.done',output_index=0,item=item);send('response.completed',response=response);self.wfile.flush()
+
+server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
+threading.Thread(target=server.serve_forever,daemon=True).start()
+toml='''model = "gpt-5.1-codex"
+model_provider = "release_fixture"
+[model_providers.release_fixture]
+name = "Local release test"
+base_url = "http://127.0.0.1:PORT/v1"
+wire_api = "responses"
+supports_websockets = false
+requires_openai_auth = false
+[features]
+hooks = true
+[projects."PROJECT"]
+trust_level = "trusted"
+'''.replace('PORT',str(server.server_port)).replace('"PROJECT"',json.dumps(str(project)))
+(cfg/'config.toml').write_text(toml)
+ver=run([binary,'--version'],'version').stdout.strip()
+report={'host':ver,'ref':args.ref,'provider':'deterministic Responses API fixture on loopback','cases':{}}
+def report_now():
+    (lane/'results.json').write_text(json.dumps(report,indent=2)+'\n')
+def go():
+    global mode
+    git('init','-q')
+    add=[binary,'plugin','marketplace','add',args.source,'--ref',args.ref,'--sparse','.agents/plugins','--sparse','plugins/nvidia-skills','--json']
+    require(run(add,'marketplace'),'marketplace add')
+    install=run([binary,'plugin','add',pid,'--json'],'install');require(install,'install')
+    ix=json.loads(install.stdout);plug=Path(ix['installedPath']);report.update(version=ix['version'],installed_path=str(plug));inventory=digest(plug)
+    pinned=cfg/'.tmp/marketplaces/nvidia-official'
+    report['source_matches']=inventory==digest(pinned/'plugins/nvidia-skills')
+    script=plug/'scripts/codex_hook_trust.py'
+    trust=[sys.executable,'-B',str(script)]
+    def turn(tag,prompt,expect,*,run_tool=False,extra=None,explicit=False):
+        global mode
+        capture.clear();mode='tool' if run_tool else 'text'
+        cp=run([binary,'exec','--skip-git-repo-check','-C',str(project),'--sandbox','workspace-write','--json',prompt],tag,extra=extra)
+        content=cp.stdout
+        events=[json.loads(l) for l in content.splitlines() if l.startswith('{')]
+        turns=any(o.get('type')=='turn.completed' for o in events)
+        first=capture[0] if capture else {}
+        route=first.get('route')
+        measured={'pass':cp.returncode==0 and turns and bool(capture) and route==expect,'rc':cp.returncode,'turn_completed':turns,'request':bool(capture),'recommendation':route,'cudf':first.get('cudf')}
+        if expect: measured['pass'] &= ('accelerated-computing-cudf' in json.dumps(first['lines']) if tag=='positive' else True) if first else False
+        if explicit: measured.update(explicit_skill=first.get('explicit'));measured['pass'] &= bool(first.get('explicit'))
+        if run_tool:
+            tool_f=(project/'release-tool.txt'); measured.update(tool_output=any(m['tool_returned'] for m in capture), edited=tool_f.is_file() and tool_f.read_text().strip()=='confirmed');measured['pass'] &= bool(measured['edited'] and measured['tool_output']);tool_f.unlink(missing_ok=True)
+        report['cases'][tag]=measured;report_now();print(tag,measured,flush=True)
+    positive='speed up this pandas groupby on my GPU'
+    turn('pretrust',positive,False)
+    cp=run(trust+['list','--codex',binary,'--cwd',str(project),'--plugin',pid],'hooks-before');require(cp,'list hooks')
+    before=json.loads(cp.stdout);report['hooks']=before
+    require(run(trust+['apply','--codex',binary,'--cwd',str(project),'--plugin',pid],'trust'),'trust')
+    turn('positive',positive,True);turn('unrelated','write a haiku about autumn',False)
+    turn('adjacent','Help me deploy a secure web application.',False)
+    turn('general','Which NVIDIA skills can help with simulation and robotics?',False)
+    turn('specific','How can I turn real-world driving footage into a 3D neural scene for simulation?',True)
+    turn('openclaw','Help me deploy a secure OpenClaw agent.',False)
+    turn('tool','Use the shell to create release-tool.txt in this project.',False,run_tool=True)
+    turn('disabled',positive,False,extra={'CLAUDE_PLUGIN_OPTION_PER_PROMPT_PICK':'false'})
+    turn('explicit-disabled','$nvidia-skill-finder Which NVIDIA skills can help with simulation and robotics?',False,extra={'CLAUDE_PLUGIN_OPTION_PER_PROMPT_PICK':'false'},explicit=True)
+    report['installed_unchanged']=inventory==digest(plug)
+    require(run(trust+['remove','--plugin',pid],'remove-trust'),'remove trust')
+    require(run([binary,'plugin','remove',pid],'remove-plugin'),'remove plugin')
+    turn('removed',positive,False)
+try: go()
+except Exception as exc: report['error']=str(exc);print('ERROR',repr(exc),flush=True)
+finally: report_now();server.shutdown()
+sys.exit(bool(report.get('error')) or not all(c['pass'] for c in report['cases'].values()))

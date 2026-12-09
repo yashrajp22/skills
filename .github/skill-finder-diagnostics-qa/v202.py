@@ -35,8 +35,19 @@ def main(subject, root, revision):
     tests = subject / ".github/scripts/tests"
     result = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", "test_skill_finder_windows_hooks",
                              "test_skill_finder_windows_diagnostics"], cwd=tests, timeout=300)
-    if result.returncode:
-        raise SystemExit(result.returncode)
+    # -I excludes our own fixture path; import the neighboring QA module explicitly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from state_matrix import check as state
+    from shell_matrix import check as shells
+    import traceback
+    failed=[]
+    if result.returncode: failed.append('permanent regressions')
+    for label,operation in (('state',state),('shells',shells)):
+        try: operation(subject, root)
+        except Exception:
+            failed.append(label)
+            traceback.print_exc()
+    if failed:raise AssertionError(failed)
 
 
 if __name__ == "__main__":
