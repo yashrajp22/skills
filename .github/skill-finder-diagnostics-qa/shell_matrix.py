@@ -64,7 +64,7 @@ def group_policy(mode):
             winreg.CloseKey(key)
 
 
-def check(subject, root):
+def check(subject, root, quick=False):
     plugin=root/"Finder's plugin é with spaces"
     shutil.copytree(subject/'plugins/nvidia-skills',plugin)
     private=root/'private-profile'
@@ -128,16 +128,37 @@ def check(subject, root):
         if expected=='neutral': assert obj=={},(shell,event,obj,started)
         if expected=='reload': assert obj.get('hookSpecificOutput',{}).get('reloadSkills') is True,(shell,event,obj,started)
         print('PASS registered',host,event,shell,'expected',expected,'interpreter attempts',len(started),flush=True)
-    for fallback_entries in ([alias,shim,fallback],[alias,fallback]):
+    if quick:
+        for h in ('ps5','ps7'):
+            row(h,'UserPromptSubmit','claude',[shim],'hit',1)
+            row(h,'UserPromptSubmit','claude',[],'neutral',0)
+        row('bash','UserPromptSubmit','claude',[shim],'hit',1)
+        row('cmd','UserPromptSubmit','codex',[shim],'hit',1)
+        launcher=plugin/'scripts/launch.py';original=launcher.read_bytes()
+        tracemsg={'utf8':'café 中🙂','padding':'x'*12288}
+        try:
+            launcher.write_text("import sys; sys.stdout.write("+repr(json.dumps(tracemsg,ensure_ascii=True)+'\n')+")",encoding='utf-8')
+            real_command=files['hooks']['UserPromptSubmit'][0]['hooks'][0]['command']
+            result,started=shell_call('ps5',real_command,{'prompt':'café中'},[shim])
+            assert result==tracemsg and len(started)==1,(list(result),len(started))
+            print('PASS >12kiB single JSON reply and Unicode round-trip',flush=True)
+            launcher.write_text("print('noise-before-failure'); raise SystemExit(2)",encoding='utf-8')
+            row('ps5','UserPromptSubmit','claude',[shim],'neutral',1)
+            launcher.write_text("pass",encoding='utf-8')
+            row('ps5','UserPromptSubmit','claude',[shim],'neutral',1)
+        finally:
+            launcher.write_bytes(original)
+    else:
+        for fallback_entries in ([alias,shim,fallback],[alias,fallback]):
+            for shell in ('ps5','ps7','bash'):
+                row(shell,'UserPromptSubmit','claude',fallback_entries,'hit',1)
         for shell in ('ps5','ps7','bash'):
-            row(shell,'UserPromptSubmit','claude',fallback_entries,'hit',1)
-    for shell in ('ps5','ps7','bash'):
-        row(shell,'SessionStart','claude',[shim],'reload',1)
-        row(shell,'UserPromptSubmit','claude',[alias],'neutral',0)
-        row(shell,'UserPromptSubmit','claude',[],'neutral',0)
-        row(shell,'UserPromptSubmit','claude',[shim],'neutral',1,{'SF_FAKE_UNSUPPORTED':'1'})
-    for shell in ('cmd','ps5','ps7'):
-        row(shell,'UserPromptSubmit','codex',[shim],'hit',1)
+            row(shell,'SessionStart','claude',[shim],'reload',1)
+            row(shell,'UserPromptSubmit','claude',[alias],'neutral',0)
+            row(shell,'UserPromptSubmit','claude',[],'neutral',0)
+            row(shell,'UserPromptSubmit','claude',[shim],'neutral',1,{'SF_FAKE_UNSUPPORTED':'1'})
+        for shell in ('cmd','ps5','ps7'):
+            row(shell,'UserPromptSubmit','codex',[shim],'hit',1)
     # Enforced, independently measured in each fresh PS host. An unsigned script must actually be rejected.
     unsigned=root/'policy-probe.ps1';unsigned.write_text('Write-Output "UNSIGNED_RAN"')
     for mode in ('Restricted','AllSigned'):

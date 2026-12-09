@@ -51,6 +51,23 @@ def check(subject, root):
             env['SF_UNSAFE_ANCESTOR'] = str(refused)
         if explicit:
             env['COMPASS_DATA_DIR'] = str(refused/'provided-state')
+        if label!='private':
+            for host in ('claude-code','codex','cursor','hermes'):
+                cmd=[sys.executable,'-B',str(Path(__file__).with_name('audit_refused.py')),str(plugin),host,'qa-resolve-directory']
+                directory=Path(subprocess.check_output(cmd,env=env,text=True).strip())
+                assert directory.is_relative_to(refused)
+                directory.mkdir(parents=True,exist_ok=True)
+                (directory/'digest.key').write_bytes(b'synthetic-refused-key-canary')
+            clean=inventory(refused)
+            for log_setting in ('0','1'):
+                for trigger in ('startup','resume','compact'):
+                    for host in ('claude-code','codex','cursor','hermes'):
+                        payload={'hook_event_name':'SessionStart','source':trigger,'session_id':'refused','cwd':str(work)}
+                        output=call(plugin,host,'session_start',payload,{**env,'COMPASS_STAGE_LOG':log_setting})
+                        if host=='claude-code' and trigger=='startup':
+                            assert output.get('hookSpecificOutput',{}).get('reloadSkills') is True,output
+                        assert inventory(refused)==clean,(label,host,trigger,log_setting,'refused digest.key changed')
+            print('PASS refused digest.key byte-for-byte and no new entries for 4 hosts, 3 triggers, logging off/on',label,flush=True)
         initial = inventory(refused)
         for host in ('claude-code','codex','hermes'):
             if host == 'hermes':

@@ -3,22 +3,31 @@
 setlocal DisableDelayedExpansion
 rem SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 rem SPDX-License-Identifier: Apache-2.0
+set "FINDER_PYTHON="
+set "FINDER_PY_FLAG="
 set "FINDER_LAUNCH=%~dp0launch.py"
 set "FINDER_HOST=%~1"
 set "FINDER_ENTRY=%~2"
 set "PYTHON_MANAGER_AUTOMATIC_INSTALL=false"
 set "PYLAUNCHER_ALLOW_INSTALL="
 set "PYLAUNCHER_ALWAYS_INSTALL="
-rem Keep stdin attached to Python and capture stdout in memory. cmd's FOR /F truncates long JSON lines.
+rem Search only PATH and skip the Store's WindowsApps execution aliases.
+for %%N in (py.exe python.exe python3.exe) do if not defined FINDER_PYTHON (
+    for /f "delims=" %%P in ('"%SystemRoot%\System32\where.exe" $PATH:%%N 2^>nul') do (
+        for %%D in ("%%~dpP.") do if /i not "%%~nxD"=="WindowsApps" if not defined FINDER_PYTHON (
+            set "FINDER_PYTHON=%%P"
+            if "%%N"=="py.exe" set "FINDER_PY_FLAG=-3"
+        )
+    )
+)
+if not defined FINDER_PYTHON goto neutral
+rem Capture stdout without cmd's 8K line limit. Use PowerShell language primitives only.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
-  "$ErrorActionPreference='Stop'; try {" ^
-  "foreach ($name in 'py.exe','python.exe','python3.exe') {" ^
-  "$python=Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch '[\\/]WindowsApps[\\/]' } | Select-Object -First 1;" ^
-  "if ($python) { $flags=@(); if ($name -eq 'py.exe') { $flags=@('-3') };" ^
-  "$reply=@(& $python.Path @flags -I -S -B -X utf8 $env:FINDER_LAUNCH --host $env:FINDER_HOST --schema 1 $env:FINDER_ENTRY 2>$null);" ^
-  "if ($LASTEXITCODE -eq 0 -and $reply.Count -eq 1 -and $reply[0]) { [Console]::WriteLine($reply[0]); exit 0 }; break } }" ^
-  "} catch {}; [Console]::WriteLine('{}')" 2>nul
+  "$PSModuleAutoLoadingPreference='None'; $flags=@(); if ($env:FINDER_PY_FLAG) { $flags=@('-3') };" ^
+  "try { $reply=@(& $env:FINDER_PYTHON @flags -I -S -B -X utf8 $env:FINDER_LAUNCH --host $env:FINDER_HOST --schema 1 $env:FINDER_ENTRY 2>$null);" ^
+  "if ($LASTEXITCODE -eq 0 -and $reply.Count -eq 1 -and $reply[0]) { [Console]::WriteLine($reply[0]); exit 0 } } catch {}; [Console]::WriteLine('{}')" 2>nul
 if not errorlevel 1 exit /b 0
+:neutral
 echo {}
 exit /b 0
 WINDOWS

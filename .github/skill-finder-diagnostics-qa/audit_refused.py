@@ -12,6 +12,9 @@ from compass import adapters, windows_fs
 data=adapters.get(host).paths().data_path().absolute()
 refused=Path(os.environ['SF_UNSAFE_ANCESTOR'])
 assert data.is_relative_to(refused), (host,data,refused)
+if event=='qa-resolve-directory':
+    print(str(data))
+    raise SystemExit(0)
 seen=[]
 def below(path):
     return isinstance(path,(str,bytes,os.PathLike)) and Path(os.fsdecode(path)).absolute().is_relative_to(data)

@@ -92,6 +92,21 @@ def go():
     report['source_matches']=inventory==digest(pinned/'plugins/nvidia-skills')
     script=plug/'scripts/codex_hook_trust.py'
     trust=[sys.executable,'-B',str(script)]
+    def hook_diagnostics():
+        import sqlite3
+        records=[]
+        for f in cfg.glob('logs_*.sqlite'):
+            with sqlite3.connect(str(f)) as con:
+                records += [str(row[0])[:550] for row in con.execute("select feedback_log_body from logs where lower(feedback_log_body) like '%hook%' order by id desc limit 12")]
+        for f in sorted((cfg/'sessions').rglob('*.jsonl'),key=lambda x:x.stat().st_mtime,reverse=True)[:1]:
+            for line in f.read_text(errors='replace').splitlines():
+                try:
+                    record=json.loads(line);payload=record.get('payload',{})
+                except ValueError:continue
+                if record.get('type')=='event_msg' and 'hook' in str(payload.get('type','')).lower():
+                    detail={k:payload.get(k) for k in ('type','status','event_name','error','stdout','stderr','duration_ms') if k in payload}
+                    records.append(str(detail)[:800])
+        return records[-18:]
     def turn(tag,prompt,expect,*,run_tool=False,extra=None,explicit=False,sandbox='workspace-write'):
         global mode
         capture.clear();mode='tool' if run_tool else 'text'
@@ -109,13 +124,15 @@ def go():
         if not measured['pass']:
             stage=[l for l in cp.stderr.splitlines() if any(w in l.lower() for w in ('hook','shell','sandbox','failed','timeout','error'))]
             ev=[o for o in events if 'hook' in str(o.get('type','')) or any(w in str(o).lower() for w in ('failed','timeout','disposition'))]
+            print('Hook run records',tag,hook_diagnostics(),flush=True)
             print('Native diagnostics',tag,'stderr',str(stage[-20:])[:2600], 'events',str(ev[-5:])[:1100], 'tool output',[m['tool_details'] for m in capture if m.get('tool_returned')],flush=True)
         report['cases'][tag]=measured;report_now();print(tag,measured,flush=True)
     positive='speed up this pandas groupby on my GPU'
     turn('pretrust',positive,False)
     cp=run(trust+['list','--codex',binary,'--cwd',str(project),'--plugin',pid],'hooks-before');require(cp,'list hooks')
     before=json.loads(cp.stdout);report['hooks']=before
-    require(run(trust+['apply','--codex',binary,'--cwd',str(project),'--plugin',pid],'trust'),'trust')
+    trusted_result=run(trust+['apply','--codex',binary,'--cwd',str(project),'--plugin',pid],'trust');require(trusted_result,'trust')
+    print('Native trust confirmed',trusted_result.stdout.strip(),flush=True)
     turn('positive',positive,True)
     if os.name=='nt':
         turn('positive-disposable-full-access',positive,True,sandbox='danger-full-access')

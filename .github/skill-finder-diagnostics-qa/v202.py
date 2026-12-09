@@ -40,7 +40,15 @@ def main(subject, root, revision):
             shutil.copy2(src/name,plugin/'scripts'/name)
         (plugin/'scripts/run_hook.py').unlink(missing_ok=True)
         shutil.copy2(src/'test_skill_finder_windows_hooks.py',tests/'test_skill_finder_windows_hooks.py')
-        print('PREVIEW: pending launcher and tests overlaid on base pin',flush=True)
+        import hashlib
+        expected=json.loads((src/'hashes.json').read_bytes())
+        for name,sha in expected.items():
+            assert hashlib.sha256((src/name).read_bytes()).hexdigest()==sha,('checkout-transformed preview',name)
+        print('PREVIEW: verified byte-for-byte pending dispatcher and launcher on base pin',flush=True)
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from shell_matrix import check
+        check(subject,root,quick=True)
+        return
     result = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", "test_skill_finder_windows_hooks",
                              "test_skill_finder_windows_diagnostics"], cwd=tests, timeout=300)
     # -I excludes our own fixture path; import the neighboring QA module explicitly.
