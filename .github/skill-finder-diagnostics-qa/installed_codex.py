@@ -51,7 +51,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         capture.append({'tool_details':str(tool_output)[:900], 'route':marker in items,'cudf':bool(re.search(r'1[.)] [^\n]{0,32}accelerated-computing-cudf',items)) if marker in items else False,'explicit': 'SKILL.md' in items and 'nvidia-skill-finder' in items,'lines': [line[:180] for line in items.split('\\n') if 'accelerated-computing-cudf' in line][:3], 'tool_returned':has_result, 'tool_names':tools})
         if mode=='tool' and not has_result and len(capture)==1:
             name='exec_command' if 'exec_command' in tools else 'shell_command'
-            command="[IO.File]::WriteAllText((Join-Path (Get-Location) 'release-tool.txt'),'confirmed'); [IO.File]::ReadAllText((Join-Path (Get-Location) 'release-tool.txt'))"
+            command="Set-Content -LiteralPath release-tool.txt -Encoding ASCII -Value confirmed; Get-Content -LiteralPath release-tool.txt"
             arguments={('cmd' if name=='exec_command' else 'command'):command,'workdir':str(project)}
             item={'id':'fc_one','type':'function_call','name':name,'call_id':'call_one','arguments':json.dumps(arguments),'status':'completed'}
         else:
@@ -80,7 +80,9 @@ hooks = true
 [projects."PROJECT"]
 trust_level = "trusted"
 '''.replace('PORT',str(server.server_port)).replace('"PROJECT"',json.dumps(str(project)))
-(cfg/'config.toml').write_text(toml)
+if os.name=='nt':
+    toml += '\n[windows]\nsandbox = "unelevated"\n'
+(cfg/'config.toml').write_text(toml,encoding='utf-8')
 ver=run([binary,'--version'],'version').stdout.strip()
 report={'host':ver,'ref':args.ref,'provider':'deterministic Responses API fixture on loopback','cases':{}}
 def report_now():
@@ -126,7 +128,7 @@ def go():
         if expect: measured['pass'] &= ('accelerated-computing-cudf' in json.dumps(first['lines']) if tag=='positive' else True) if first else False
         if explicit: measured.update(explicit_skill=first.get('explicit'));measured['pass'] &= bool(first.get('explicit'))
         if run_tool:
-            tool_f=(project/'release-tool.txt'); measured.update(tool_output=any(m['tool_returned'] for m in capture), edited=tool_f.is_file() and tool_f.read_text().strip()=='confirmed');measured['pass'] &= bool(measured['edited'] and measured['tool_output']);tool_f.unlink(missing_ok=True)
+            tool_f=(project/'release-tool.txt'); measured.update(tool_output=any(m['tool_returned'] for m in capture), policy_rejected=any('blocked by policy' in str(m.get('tool_details','')).lower() for m in capture), edited=tool_f.is_file() and tool_f.read_text().strip()=='confirmed');measured['pass'] &= bool(measured['edited'] and measured['tool_output']);tool_f.unlink(missing_ok=True)
         if not measured['pass']:
             stage=[l for l in cp.stderr.splitlines() if any(w in l.lower() for w in ('hook','shell','sandbox','failed','timeout','error'))]
             ev=[o for o in events if 'hook' in str(o.get('type','')) or any(w in str(o).lower() for w in ('failed','timeout','disposition'))]
@@ -187,7 +189,15 @@ def go():
     require(run(trust+['remove','--plugin',pid],'remove-trust'),'remove trust')
     require(run([binary,'plugin','remove',pid],'remove-plugin'),'remove plugin')
     turn('removed',positive,False)
+    if os.name=='nt' and os.environ.get('SF_PROBE_ONLY')!='true' and not report['cases']['tool']['pass']:
+        turn('tool-removed','Read and create the synthetic release-tool.txt fixture.',False,run_tool=True)
+        cases=report['cases']
+        report['workspace_write_host_policy_control']=(cases['tool'].get('policy_rejected') and cases['tool-removed'].get('policy_rejected') and
+                cases['tool-disposable-full-access']['pass'] and all(cases[k]['turn_completed'] and cases[k].get('tool_output') for k in ('tool','tool-removed')))
+        print('Raw workspace-write outcomes and policy parity with plugin removed:',cases['tool'],cases['tool-removed'],report['workspace_write_host_policy_control'],flush=True)
+
 try: go()
 except Exception as exc: report['error']=str(exc);print('ERROR',repr(exc),flush=True)
 finally: report_now();server.shutdown()
-sys.exit(bool(report.get('error')) or not all(c['pass'] for c in report['cases'].values()))
+policy_controls={'tool','tool-removed'} if report.get('workspace_write_host_policy_control') else set()
+sys.exit(bool(report.get('error')) or not all(c['pass'] for k,c in report['cases'].items() if k not in policy_controls))

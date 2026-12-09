@@ -58,13 +58,14 @@ jobs:
   installed-codex:
     env:
       SF_PROBE_ONLY: ${{ contains(github.event.head_commit.message, '[codex-only]') }}
-      SF_PERCENT_PATH: ${{ contains(github.event.head_commit.message, '[literal-path]') }}
+      SF_PERCENT_PATH: ${{ contains(github.event.head_commit.message, '[literal-path]') || matrix.layout == 'literal' }}
     if: "!contains(github.event.head_commit.message, '[preview]')"
-    name: Installed Codex on ${{ matrix.runner }}
+    name: Installed Codex on ${{ matrix.runner }} (${{ matrix.layout }})
     strategy:
       fail-fast: false
       matrix:
         runner: [windows-2025, windows-11-arm]
+        layout: ${{ fromJSON(contains(github.event.head_commit.message, '[final]') && '["ordinary","literal"]' || '["current"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
