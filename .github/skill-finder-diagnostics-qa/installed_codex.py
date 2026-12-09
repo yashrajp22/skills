@@ -157,14 +157,19 @@ def go():
         original=config.read_bytes()
         base=json.loads(original)
         probe=Path(__file__).with_name('codex_probe.py').resolve()
-        marker=lane/'instrumented-hook.jsonl'
+        marker=args.lane.resolve()/'instrumented-hook.jsonl'
         probes={
+            'diagnostic-delayed':('cmd.exe /d /v:on /s /c ""!PLUGIN_ROOT!\\scripts\\run-hook.cmd" codex prompt"',5),
+            'diagnostic-delayed-chdir':('cmd.exe /d /v:on /s /c "cd /d "!PLUGIN_ROOT!" && scripts\\run-hook.cmd codex prompt"',5),
+            'diagnostic-ps-cwd':('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "& { param($p) $p.UseShellExecute=$false; $p.WorkingDirectory=[Environment]::GetEnvironmentVariable(\'PLUGIN_ROOT\'); [Diagnostics.Process]::Start($p).WaitForExit() } ([Diagnostics.ProcessStartInfo]::new(\'cmd.exe\',\'/d /c scripts/run-hook.cmd codex prompt\'))"',5),
             'diagnostic-ps-concat':('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "& ([Environment]::GetEnvironmentVariable(\'PLUGIN_ROOT\') + \'/scripts/run-hook.cmd\') codex prompt"',5),
             'diagnostic-cmd-direct':(r'cmd.exe /d /c call "%PLUGIN_ROOT%\scripts\run-hook.cmd" codex prompt',5),
             'diagnostic-cmd-no-call':(r'cmd.exe /d /s /c ""%PLUGIN_ROOT%\scripts\run-hook.cmd" codex prompt"',5),
             'diagnostic-argv-stdin':('cmd.exe /d /c call "'+sys.executable+'" -B "'+str(probe)+'" "'+str(marker)+'"',12),
         }
         try:
+            if os.environ.get('SF_PERCENT_PATH')=='true':
+                probes['diagnostic-delayed-python']=('cmd.exe /d /v:on /s /c ""'+sys.executable+'" -B "!PLUGIN_ROOT!\\scripts\\launch.py" --host codex --schema 1 prompt"',5)
             for name,(hook_command,timeout) in probes.items():
                 contents=json.loads(original)
                 contents['hooks'].pop('SessionStart',None)
