@@ -12,7 +12,6 @@ import sys
 import time
 import urllib.request
 
-import yaml
 
 source=Path(__file__).resolve().parent
 qa=Path(os.environ["RUNNER_TEMP"])/"finder-hermes-qa"
@@ -25,6 +24,7 @@ for f in ("host_run.py","provider.py","cases.py","faults.py","gateway_case.py"):
     shutil.copyfile(source/f,qa/f)
 sys.path.insert(0,str(qa))
 from host_run import HOST,env_for
+from hermes_cli.config import yaml
 name="release"
 profile=qa/"profiles"/name/".hermes"
 root=profile/"plugins/nvidia-skills"

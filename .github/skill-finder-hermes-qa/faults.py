@@ -22,7 +22,7 @@ try:
         for action in ("WRITE","SHELL"):
             request_start=requestfile.stat().st_size
             offset=entrylog.stat().st_size if entrylog.exists() else 0
-            scratch=qa/"scratch/fixture-edit.txt"
+            scratch=profile.parent/"scratch"/"fixture-edit.txt"
             if action=="WRITE" and scratch.exists(): scratch.unlink()
             event="FIXTURE_"+action+"_TEST: exercise the native tool once during "+mode
             run=subprocess.run([sys.executable,str(qa/"gateway_case.py"),name,event],cwd=profile.parent,
@@ -33,8 +33,15 @@ try:
                 rows=[json.loads(line) for line in f if line.strip()]
             messages=[m for row in rows for m in row.get("messages",[])]
             results=[m for m in messages if m.get("role")=="tool"]
-            text=json.dumps(results)
-            observed=(scratch.is_file() and scratch.read_text()=="hermes-native-tool-ok") if action=="WRITE" else '"hermes-native-shell-ok"' in json.dumps(results).replace('\\"','"')
+            if action=="WRITE":
+                observed=scratch.is_file() and scratch.read_text()=="hermes-native-tool-ok"
+            else:
+                observed=False
+                for result in results:
+                    try: output=json.loads(result.get("content",""))
+                    except (TypeError,ValueError): continue
+                    if isinstance(output,dict) and output.get("exit_code")==0 and "hermes-native-shell-ok" in str(output.get("output","")):
+                        observed=True
             observed=observed and bool(results)
             entries=[]
             if entrylog.exists():

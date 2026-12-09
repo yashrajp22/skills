@@ -69,7 +69,9 @@ binary = Path(sys.executable).with_name("hermes.exe" if os.name=="nt" else "herm
 env = {key:os.environ[key] for key in ("SystemRoot","COMSPEC","PATHEXT","TEMP","TMP","LANG") if key in os.environ}
 if os.name=="nt":
     sysroot = Path(os.environ["SystemRoot"])
-    git = Path(shutil.which("git.exe"))
+    selected=Path(shutil.which("git.exe"))
+    git=selected.parent.parent/"cmd"/"git.exe"
+    if not git.is_file(): raise RuntimeError("Git cmd-only entry is missing")
     paths = [str(sysroot/"System32"), str(sysroot), str(sysroot/"System32/WindowsPowerShell/v1.0"), str(git.parent)]
     env.update(USERPROFILE=str(profile.parent),APPDATA=str(qa/"roaming"),LOCALAPPDATA=str(qa/"local"))
 else:
@@ -79,6 +81,9 @@ wslenv = shutil.which("wsl.exe",path=env["PATH"]) if os.name=="nt" else None
 wsl = subprocess.run([wslenv,"--list","--quiet"],capture_output=True,timeout=20) if wslenv else None
 wsltext = (wsl.stdout+wsl.stderr).decode("utf-16-le","replace").replace("\0","").strip()[:320] if wsl else None
 meta = {"system":platform.platform(),"architecture":platform.machine(),"python":sys.version.split()[0],"host_source":"2e0157dd930767521e3f9ed1a7f61a7b59a0576d","host_binary":binary.name,"bash_path":shutil.which("bash",path=env["PATH"]), "git_executable":shutil.which("git",path=env["PATH"]), "path_exposes_bash":bool(shutil.which("bash",path=env["PATH"])),"wsl_status":wsl.returncode if wsl else None,"wsl_inventory":wsltext}
+meta["sh_path"] = shutil.which("sh",path=env["PATH"])
+meta["python3_path"] = shutil.which("python3",path=env["PATH"])
+meta["py_launcher_path"] = shutil.which("py",path=env["PATH"])
 write_result("host.json",meta)
 print(json.dumps(meta),flush=True)
 with (qa/"gateway.log").open("wb") as log:

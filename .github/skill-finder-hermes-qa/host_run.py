@@ -13,7 +13,9 @@ def env_for(name):
     env={k:os.environ[k] for k in ("SystemRoot","COMSPEC","PATHEXT","TEMP","TMP","LANG") if k in os.environ}
     if os.name=="nt":
         system=Path(os.environ["SystemRoot"])
-        git=Path(shutil.which("git.exe"))
+        selected=Path(shutil.which("git.exe"))
+        git=selected.parent.parent/"cmd"/"git.exe"
+        if not git.is_file(): raise RuntimeError("Git cmd-only entry is missing")
         paths=[system/"System32",system,system/"System32/WindowsPowerShell/v1.0",git.parent]
         env.update(USERPROFILE=str(profile.parent),LOCALAPPDATA=str(QA/"scan-local"),APPDATA=str(QA/"scan-roaming"))
     else:

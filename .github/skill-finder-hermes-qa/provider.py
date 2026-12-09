@@ -1,5 +1,5 @@
 """Disposable loopback OpenAI-compatible test model. Never calls a provider."""
-import json,time,sys
+import json,os,time,sys
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 base=Path(__file__).resolve().parent
@@ -25,12 +25,12 @@ class Handler(BaseHTTPRequestHandler):
             tool=None
             if body.get("tools") and messages and not any(m.get("role")=="tool" for m in messages):
                 users=[str(m.get("content","")) for m in messages if m.get("role")=="user"]
-                target=base/"scratch"/"fixture-edit.txt"
+                target=base/"profiles"/"release"/"scratch"/"fixture-edit.txt"
                 if any("FIXTURE_WRITE_TEST" in message for message in users):
                     target.parent.mkdir(exist_ok=True)
                     tool=("write_file",{"path":str(target),"content":"hermes-native-tool-ok"})
                 elif any("FIXTURE_SHELL_TEST" in message for message in users):
-                    tool=("terminal",{"command":"printf hermes-native-shell-ok"})
+                    tool=("terminal",{"command":"cmd.exe /d /c echo hermes-native-shell-ok" if os.name=="nt" else "printf hermes-native-shell-ok"})
             finish="tool_calls" if tool else "stop"
             msg={"role":"assistant","content":None if tool else marker}
             if tool:

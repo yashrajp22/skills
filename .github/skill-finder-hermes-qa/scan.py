@@ -23,7 +23,9 @@ profile.mkdir(parents=True,exist_ok=True,mode=0o700)
 env={k:os.environ[k] for k in ("SystemRoot","TEMP","TMP","COMSPEC","PATHEXT","LANG","TERM") if k in os.environ}
 if os.name=="nt":
     system=Path(os.environ["SystemRoot"])
-    git=Path(shutil.which("git.exe"))
+    selected=Path(shutil.which("git.exe"))
+    git=selected.parent.parent/"cmd"/"git.exe"
+    if not git.is_file(): raise RuntimeError("Git cmd-only entry is missing")
     paths=[str(system/"System32"),str(system),str(system/"System32/WindowsPowerShell/v1.0"),str(git.parent)]
     env.update(USERPROFILE=str(profile.parent),LOCALAPPDATA=str(ROOT/"scan-local"),APPDATA=str(ROOT/"scan-roaming"))
 else:
