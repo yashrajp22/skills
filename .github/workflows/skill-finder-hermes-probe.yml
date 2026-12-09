@@ -36,6 +36,13 @@ jobs:
           $py = Join-Path $env:RUNNER_TEMP 'hermes-source/.venv/Scripts/python.exe'
           & $py -B .github/skill-finder-hermes-qa/probe.py
           exit $LASTEXITCODE
+      - name: Run the native plugin scanner on the candidate
+        if: always()
+        shell: pwsh
+        run: |
+          $py = Join-Path $env:RUNNER_TEMP 'hermes-source/.venv/Scripts/python.exe'
+          & $py -B .github/skill-finder-hermes-qa/scan.py
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
