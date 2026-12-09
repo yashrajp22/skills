@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnostics:
-    if: "!contains(github.event.head_commit.message, '[codex-only]')"
+    if: "!contains(github.event.head_commit.message, '[codex-only]') && !contains(github.event.head_commit.message, '[time-only]')"
     env:
       SF_PREVIEW: ${{ contains(github.event.head_commit.message, '[preview]') }}
     name: ${{ matrix.runner }} ${{ matrix.arch }} Python ${{ matrix.python }}
@@ -59,7 +59,7 @@ jobs:
     env:
       SF_PROBE_ONLY: ${{ contains(github.event.head_commit.message, '[codex-only]') }}
       SF_PERCENT_PATH: ${{ contains(github.event.head_commit.message, '[literal-path]') || matrix.layout == 'literal' }}
-    if: "!contains(github.event.head_commit.message, '[preview]')"
+    if: "!contains(github.event.head_commit.message, '[preview]') && !contains(github.event.head_commit.message, '[time-only]')"
     name: Installed Codex on ${{ matrix.runner }} (${{ matrix.layout }})
     strategy:
       fail-fast: false
@@ -147,3 +147,40 @@ jobs:
       - name: Run installed host with local Messages fixture
         shell: cmd
         run: python -B .github/skill-finder-diagnostics-qa/host_guest.py ${{ matrix.version }} ${{ matrix.mode }}
+
+  cold-timing:
+    if: contains(github.event.head_commit.message, '[time-only]')
+    name: Cold ${{ matrix.first }} ${{ matrix.runner }} Python 3.14
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [registered, python, powershell]
+        runner: [windows-2025, windows-11-arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Get pinned subject
+        id: pin
+        shell: pwsh
+        run: |
+          $sha=(Get-Content .github/skill-finder-diagnostics-qa/subject.sha -Raw).Trim()
+          if ($sha -cnotmatch '^[a-f0-9]{40}$') {throw 'Bad pin'}
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yashrajp22/skills
+          ref: ${{ steps.pin.outputs.sha }}
+          path: subject
+          sparse-checkout: |
+            plugins/nvidia-skills
+            .github/scripts/tests
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+      - shell: pwsh
+        run: ./.github/skill-finder-diagnostics-qa/launcher.ps1
+      - shell: cmd
+        run: python -I -B .github/skill-finder-diagnostics-qa/timing.py ${{ matrix.first }}
