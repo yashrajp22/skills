@@ -6,6 +6,8 @@ permissions:
   contents: read
 jobs:
   diagnostics:
+    env:
+      SF_PREVIEW: ${{ contains(github.event.head_commit.message, '[preview]') }}
     name: ${{ matrix.runner }} ${{ matrix.arch }} Python ${{ matrix.python }}
     strategy:
       fail-fast: false
@@ -53,6 +55,7 @@ jobs:
         shell: pwsh
         run: ./.github/skill-finder-diagnostics-qa/native.ps1
   installed-codex:
+    if: "!contains(github.event.head_commit.message, '[preview]')"
     name: Installed Codex on ${{ matrix.runner }}
     strategy:
       fail-fast: false

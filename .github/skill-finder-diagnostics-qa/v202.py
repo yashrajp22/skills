@@ -33,6 +33,14 @@ def main(subject, root, revision):
             print("Published 2.0.1 Windows import failure reproduced:",run.stderr.splitlines()[-1],flush=True)
         return
     tests = subject / ".github/scripts/tests"
+    if os.environ.get('SF_PREVIEW') == 'true':
+        import shutil
+        src=Path(__file__).with_name('preview')
+        for name in ('run-hook.cmd','launch.py'):
+            shutil.copy2(src/name,plugin/'scripts'/name)
+        (plugin/'scripts/run_hook.py').unlink(missing_ok=True)
+        shutil.copy2(src/'test_skill_finder_windows_hooks.py',tests/'test_skill_finder_windows_hooks.py')
+        print('PREVIEW: pending launcher and tests overlaid on base pin',flush=True)
     result = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", "test_skill_finder_windows_hooks",
                              "test_skill_finder_windows_diagnostics"], cwd=tests, timeout=300)
     # -I excludes our own fixture path; import the neighboring QA module explicitly.

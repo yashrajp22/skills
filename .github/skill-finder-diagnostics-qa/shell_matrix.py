@@ -83,7 +83,6 @@ def check(subject, root):
             pathspec=subprocess.check_output([str(gitusr/'cygpath.exe'),'-u',str(plugin)],text=True,encoding='utf-8',env={**os.environ,'LANG':'C.UTF-8','LC_ALL':'C.UTF-8'}).strip()
             childenv['CLAUDE_PLUGIN_ROOT']=pathspec
             childenv['PATH']+=os.pathsep+str(gitusr)
-            command=command.replace('${CLAUDE_PLUGIN_ROOT}',pathspec)
             argv=[str(bash),'--noprofile','--norc','-c',command]
         elif shell=='cmd':
             argv='"'+str(system/'cmd.exe')+'" /d /s /c "'+command+'"'
