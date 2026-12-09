@@ -9,6 +9,8 @@ parser.add_argument('ref')
 parser.add_argument('--binary', default='codex')
 args=parser.parse_args()
 lane=args.lane.resolve()
+if os.environ.get('SF_PERCENT_PATH')=='true':
+    lane=lane/'literal %SF_PATH_SENTINEL% (with spaces) café'
 lane.mkdir(parents=True,exist_ok=True)
 home=lane/'home'
 cfg=home/'.codex'
@@ -21,6 +23,8 @@ env.update(RUST_LOG='codex_hooks=debug,codex_core::hooks=debug,codex_core::tools
 if os.name=='nt':
     for k,s in [('LOCALAPPDATA','Local'),('APPDATA','Roaming')]:
         folder=home/'AppData'/s;folder.mkdir(parents=True);env[k]=str(folder)
+if os.environ.get('SF_PERCENT_PATH')=='true':
+    env['SF_PATH_SENTINEL']='unexpected-expanded-fixture-name'
 binary=shutil.which(args.binary) or args.binary
 pid='nvidia-skills@nvidia-official'
 def run(cmd,tag,extra=None,timeout=100):
