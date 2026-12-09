@@ -14,10 +14,9 @@ import time
 ROOT = Path(os.environ["RUNNER_TEMP"])/"finder-hermes-qa"
 EVIDENCE = ROOT / "evidence"
 EVIDENCE.mkdir(parents=True,exist_ok=True)
-RELEASE = "cf0331a6a9bcd7f074892a1c2e4319169a7712a3"
+RELEASE = "5e609d87259e6fb17874e34b7f2cc9bd58826304"
 # When an operator approves this host, revision and findings, replace only that tuple.
-APPROVED = {("win32", "cf0331a6a9bcd7f074892a1c2e4319169a7712a3",
-             "a1f6ef0cc20763088bae9e1afffd90ec0d84ac8e640ed6985195b15478c98eed")}
+APPROVED = set()
 repo = "yashrajp22/skills/plugins/nvidia-skills"
 profile = ROOT/"profiles"/"release"/".hermes"
 profile.mkdir(parents=True,exist_ok=True,mode=0o700)
