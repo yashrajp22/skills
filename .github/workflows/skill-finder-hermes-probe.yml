@@ -1,0 +1,44 @@
+name: Skill Finder native Hermes checks
+on:
+  push:
+    branches: [yashraj/skill-finder-hermes-v202-native-qa]
+permissions:
+  contents: read
+jobs:
+  native-windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/skill-finder-hermes-qa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install the pinned host from its release lock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hostSource = Join-Path $env:RUNNER_TEMP 'hermes-source'
+          git clone --quiet --branch v1.0.0 --depth 1 https://github.com/NousResearch/hermes-agent.git $hostSource
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C $hostSource rev-parse HEAD) -ne '2e0157dd930767521e3f9ed1a7f61a7b59a0576d') { throw 'Unexpected host revision' }
+          python -m pip install --disable-pip-version-check uv==0.9.26
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $hostSource
+          uv sync --frozen --no-dev --python 3.14
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+      - name: Exercise the isolated native host
+        shell: pwsh
+        run: |
+          $py = Join-Path $env:RUNNER_TEMP 'hermes-source/.venv/Scripts/python.exe'
+          & $py -B .github/skill-finder-hermes-qa/probe.py
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-hermes-results
+          path: ${{ runner.temp }}/finder-hermes-qa/evidence
+          if-no-files-found: ignore
